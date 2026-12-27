@@ -1,10 +1,10 @@
-# 牢坚果（原 Keynest）
+# 牢坚果
 
 一个用 **Rust + Tauri 2** 编写的本地优先个人工作台：把密码、临时派活和底层资料收进自己的坚果仓。提供 Windows 桌面版；内容加密保存在设备本机；同一局域网内的已配对设备可直接同步，不经过云端账号或中转服务器。
 
 ![牢坚果 0.7.0：默认无需密码，一键创建保险库](docs/screenshots/v07-01-create-passwordless.png)
 
-> **关于「牢坚果」**：内部 crate、应用标识 `com.keynest.passwordvault`、数据目录、可执行文件名 `keynest.exe` 与邀请前缀 `keynest://pair/2/` 保持不变，以保留旧保险库升级路径。
+> **兼容性说明**：内部 crate 名、应用标识 `com.keynest.passwordvault`、数据目录、可执行文件名 `keynest.exe` 与邀请前缀 `keynest://pair/2/` 沿用现有标识，已有安装的保险库、偏好与局域网配对可直接继续升级使用。
 
 ## 0.7.0 更新：更少密码，更顺手的界面
 
@@ -106,12 +106,12 @@
 
 ### 应用内在线升级（Windows 桌面版）
 
-「设置 → 关于与更新」提供手动检查更新：**检查 GitHub Releases 清单 → 下载 → minisign 验签 → 安装 → 自动重启**。只在用户点击「检查更新」时访问 GitHub，不做静默检查，也不做远程下发代码的热更新。
+「设置 → 关于与更新」提供手动检查更新：**检查 GitHub Releases 清单 → 下载 → minisign 验签 → 安装 → 自动重启**。只在用户主动点击检查或安装更新时访问 GitHub，不做后台静默检查，也不做远程下发代码的热更新。
 
 - 更新源为 `https://github.com/sqdpt666/Nut/releases/latest/download/latest.json`，内置公钥写在 `tauri.conf.json` 的 `plugins.updater.pubkey`，私钥不进入仓库、只保存在本机与 GitHub Actions Secrets。
 - 开启 `requireSignedVersion` 并禁止降级：签名内记录的版本必须与清单一致，安装前还会重新拉取清单核对用户确认过的版本。
 - 标签 `v<version>` 触发 `.github/workflows/release.yml`：签名构建 NSIS 安装包 → 生成并自检 `latest.json` → 创建 GitHub Release 上传 `.exe`、`.exe.sig`、`latest.json`。
-- 仅 Windows 桌面端启用；Android 不显示该分区。Gitee 镜像暂未接入，接入方式见 [在线升级说明](docs/UPDATER.md)。
+- 桌面端启用（当前只发布 Windows x64 NSIS 安装包）；Android 不显示该分区。Gitee 镜像暂未接入，接入方式见 [在线升级说明](docs/UPDATER.md)。
 
 ## 版本与数据兼容
 
@@ -157,18 +157,20 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cargo fmt --check
 cargo test --lib -- --test-threads=1       # 43 项：生成器 9 + 同步 9 + 保险库 17 + 本机偏好/挂件层级 2 + 在线升级 6
 node tools/v07-e2e.mjs                      # 0.7 真实 WebView2 + Win32 层序验收（16 阶段，使用 target/debug/keynest.exe）
+node tools/updater-e2e.mjs                  # 在线升级 7 阶段真实 WebView2 验收（本地签名 fixture；不启动真实安装器）
 cargo run --release -- --vault .\my-test.keynest
 npx tauri build --bundles nsis              # target/release/bundle/nsis/牢坚果_0.7.0_x64-setup.exe
 ```
 
-`tools/v07-e2e.mjs` 使用虚构数据与隔离的 `--vault`、`KEYNEST_E2E_PREFERENCES_PATH`、`WEBVIEW2_USER_DATA_FOLDER`，不会接触真实用户保险库。debug-only 测试挂具仅用于自动化：`KEYNEST_E2E_KEEP_UNLOCKED`、`KEYNEST_E2E_ATTACH_DIR`、`KEYNEST_E2E_PREFERENCES_PATH`，release 构建不读取这些变量。`tools/` 下 0.2–0.6 的旧验收脚本（`e2e.mjs`、`work-e2e.mjs`、`sync-e2e.mjs`、`v04-e2e.mjs`、`v05-e2e.mjs`、`v06-e2e.mjs`）对应当时的多密码/验证模式界面，仅作历史参考，不适用于 0.7 新流程；其核心加密、同步、工作区与迁移逻辑由 Rust 单元测试持续覆盖。
+`tools/v07-e2e.mjs` 使用虚构数据与隔离的 `--vault`、`KEYNEST_E2E_PREFERENCES_PATH`、`WEBVIEW2_USER_DATA_FOLDER`，不会接触真实用户保险库。debug-only 测试挂具仅用于自动化：`KEYNEST_E2E_KEEP_UNLOCKED`、`KEYNEST_E2E_ATTACH_DIR`、`KEYNEST_E2E_PREFERENCES_PATH`，release 构建不读取这些变量；在线升级另有两个 debug-only 验收变量 `KEYNEST_E2E_UPDATER_ENDPOINT`、`KEYNEST_E2E_UPDATER_SKIP_INSTALL`（release 构建同样不读取），详见 [docs/UPDATER.md](docs/UPDATER.md)。`tools/` 下 0.2–0.6 的旧验收脚本（`e2e.mjs`、`work-e2e.mjs`、`sync-e2e.mjs`、`v04-e2e.mjs`、`v05-e2e.mjs`、`v06-e2e.mjs`）对应当时的多密码/验证模式界面，仅作历史参考，不适用于 0.7 新流程；其核心加密、同步、工作区与迁移逻辑由 Rust 单元测试持续覆盖。
 
-### 0.7 验收覆盖摘要（43 项单元测试通过 + v07 16 阶段通过）
+### 验收覆盖摘要（43 项单元测试通过 + v07 16 阶段 + 在线升级 7 阶段通过）
 
 | 范围 | 实测 |
 | --- | --- |
 | Rust 单元测试 | **43 项通过**：生成器 9、同步 9、保险库 17（含 v1–v6 原子迁移到 schema 7、单主密码开关、随机凭证轮换、加密载荷与并发冲突、资料挂载等）、本机偏好/挂件层级 2（默认 desktop、取值校验、旧 0.7.0 `pinned` 迁移与序列化往返）、在线升级 6（阶段守卫、版本匹配与重试规则、错误文案、快照序列化、说明截断） |
 | `node tools/v07-e2e.mjs` | **16 阶段通过**：默认无密码创建与 schema 7 磁盘断言；账户 CRUD 回归与密码生成器随机/规律两页界面；默认展示页面三种取值冷重启；任务/笔记创建；**任务挂件默认「贴在桌面」**（Win32 检查 `WS_EX_NOACTIVATE`/`WS_EX_TOOLWINDOW`、非 `WS_EX_TOPMOST`、位于主窗口 z 序之下、焦点尝试后仍沉降）与内容/勾选回写；**单挂件图钉切换「置顶最上层」**（`WS_EX_TOPMOST`、清除 `NOACTIVATE`、位于主窗口 z 序之上）再切回；**设置全局层级**立即作用于所有已固定挂件（top 与 desktop 两方向）且新挂件继承默认；笔记挂件实时刷新、挂件/主界面取消固定；挂件冷重启恢复桌面层与“在应用中打开”；主动开启一个主密码与设置项清理；单主密码解锁/提示/错误拒绝；保护状态下冷重启与挂件锁定不泄密；修改主密码与提示；关闭保护恢复默认；删除任务联动关闭挂件；桌面/390×844 无横向溢出且零控制台错误。 |
+| `node tools/updater-e2e.mjs` | **7 阶段通过**（真实 WebView2 + 本地 HTTP fixture，仅 debug 构建可用）：设置页「关于与更新」；已是最新；清单 404；签名版本与清单不一致被拒绝；安装包被篡改被 minisign 验签拒绝并允许重试；下载进度 → 验签通过 → 进入安装/重启阶段（debug 钩子不真正启动安装器）；全程零控制台错误。另有本地 release 构建的 `.exe` / `.sig` / `latest.json` 自检通过，gitleaks 8.30.1 扫描暂存区与提交历史零发现。 |
 
 ### 已知限制
 
@@ -180,6 +182,7 @@ npx tauri build --bundles nsis              # target/release/bundle/nsis/牢坚�
 - 解锁主密码提示为明文公开元数据，不是加密内容或找回凭证；账户提示属于加密载荷，解锁后界面不防御已控制系统或内存读取的攻击者。
 - `.materials` 副本与映射原文件本身明文；同步/删除/解除不会自动删除资料文件，孤儿副本需人工清理；不支持目录、符号链接、云端存储或下载。
 - Windows 安装包未 Authenticode 签名，SmartScreen 可能提示未知发布者。
+- **应用内在线升级的「NSIS 真正覆盖安装并重启」未在本机自动化执行**：本地验收在下载与验签通过后停止，避免改写已安装的应用；需要在可丢弃环境或首个正式 Release 上补一次完整升级实测。Gitee 镜像暂未接入。
 - `cargo check` 仍有早期遗留的未使用代码警告，不影响构建与测试。
 
 完整交付、哈希与逐项证据见 [0.7.0 发布说明](docs/RELEASE_NOTES_0.7.0.md)；历史版本见 [0.6.0](docs/RELEASE_NOTES_0.6.0.md)、[0.5.0](docs/RELEASE_NOTES_0.5.0.md)、[0.4.0](docs/RELEASE_NOTES_0.4.0.md)、[0.3.0：知巢](docs/RELEASE_NOTES_0.3.0.md)、[0.2.0](docs/RELEASE_NOTES_0.2.0.md)；原始同步设计见 [设计稿](docs/ANDROID_LAN_SYNC_PROPOSAL.md)。

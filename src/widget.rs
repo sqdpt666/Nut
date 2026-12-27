@@ -63,16 +63,24 @@ pub(crate) mod platform {
     ///   wallpaper but below every ordinary window, is covered whenever an app
     ///   window overlaps it, and clicking it does not raise or focus it.
     fn apply_widget_layer(window: &tauri::WebviewWindow, layer: &str) -> Result<(), String> {
+        let top = normalize_widget_layer(layer) == WIDGET_LAYER_TOP;
+        window
+            .set_always_on_top(top)
+            .map_err(|error| format!("无法切换挂件层级：{error}"))?;
+        set_widget_z_order(window, top)
+    }
+
+    /// Apply only the Win32 z-order and extended styles. Tauri's own
+    /// `set_always_on_top` is asynchronous on Windows and uses
+    /// `SWP_ASYNCWINDOWPOS`, so re-asserting the desktop layer after focus must
+    /// not queue another `HWND_NOTOPMOST` call that would undo the sinking.
+    fn set_widget_z_order(window: &tauri::WebviewWindow, top: bool) -> Result<(), String> {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM,
             HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
             SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         };
-        let top = normalize_widget_layer(layer) == WIDGET_LAYER_TOP;
-        window
-            .set_always_on_top(top)
-            .map_err(|error| format!("无法切换挂件层级：{error}"))?;
         let raw = window
             .hwnd()
             .map_err(|error| format!("无法读取挂件窗口句柄：{error}"))?;
@@ -305,11 +313,50 @@ pub(crate) mod platform {
                     && current_widget_layer(&event_app, &event_kind, &event_id)
                         == WIDGET_LAYER_DESKTOP
                 {
-                    if let Some(window) =
-                        event_app.get_webview_window(&label_for(&event_kind, &event_id))
-                    {
-                        let _ = apply_widget_layer(&window, WIDGET_LAYER_DESKTOP);
+                    let label = label_for(&event_kind, &event_id);
+                    if let Some(window) = event_app.get_webview_window(&label) {
+                        let _ = set_widget_z_order(&window, false);
                     }
+                    // A desktop-layer card must never hold keyboard focus; hand
+                    // it back to the main window if something focused it.
+                    if let Some(main) = event_app.get_webview_window("main") {
+                        let _ = main.set_focus();
+                    }
+                    // Windows raises the window as part of the activation that
+                    // follows the focus notification, which can undo the
+                    // immediate HWND_BOTTOM above. Re-assert the desktop layer
+                    // after activation has settled, but only while the widget
+                    // is still meant to live in the desktop layer.
+                    let sink_app = event_app.clone();
+                    let sink_kind = event_kind.clone();
+                    let sink_id = event_id.clone();
+                    std::thread::spawn(move || {
+                        for delay_ms in [80u64, 140] {
+                            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                            let sink_app = sink_app.clone();
+                            let sink_kind = sink_kind.clone();
+                            let sink_id = sink_id.clone();
+                            // Window ordering must be applied on the main
+                            // thread; doing it here directly could race with
+                            // the main thread's own activation handling.
+                            let scheduled = sink_app.clone().run_on_main_thread(move || {
+                                if crate::is_shutting_down()
+                                    || current_widget_layer(&sink_app, &sink_kind, &sink_id)
+                                        != WIDGET_LAYER_DESKTOP
+                                {
+                                    return;
+                                }
+                                if let Some(window) =
+                                    sink_app.get_webview_window(&label_for(&sink_kind, &sink_id))
+                                {
+                                    let _ = set_widget_z_order(&window, false);
+                                }
+                            });
+                            if scheduled.is_err() {
+                                return;
+                            }
+                        }
+                    });
                 }
             }
             _ => {}

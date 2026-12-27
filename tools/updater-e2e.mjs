@@ -49,15 +49,19 @@ tamperedBytes[Math.floor(tamperedBytes.length / 2)] ^= 0x5a;
 // ---------- 本地 fixture 更新源 ----------
 let manifest = null;
 let manifestStatus = 200;
+let manifestDelayMs = 0;
 function buildManifest(version, urlPath, signature, notes = '测试更新说明：仅用于验收\n第二行说明') {
   return { version, notes, pub_date: new Date().toISOString(), platforms: { 'windows-x86_64': { signature, url: base + urlPath } } };
 }
 const server = createServer((req, res) => {
   const path = (req.url || '').split('?')[0];
   if (path === '/latest.json') {
-    if (manifestStatus !== 200 || !manifest) { res.writeHead(manifestStatus, { 'content-type': 'application/json' }); res.end('{}'); return; }
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(manifest));
+    const reply = () => {
+      if (manifestStatus !== 200 || !manifest) { res.writeHead(manifestStatus, { 'content-type': 'application/json' }); res.end('{}'); return; }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(manifest));
+    };
+    if (manifestDelayMs > 0) setTimeout(reply, manifestDelayMs); else reply();
     return;
   }
   if (path === '/slow-setup.exe' || path === '/tampered-setup.exe') {
@@ -193,6 +197,7 @@ async function run() {
   await main.click('#update-section [data-update-action="check"]');
   st = await waitStatus((s) => s.phase === 'error', 20000, 'manifest 404');
   assert.equal(st.failedStage, 'check');
+  assert.ok(st.dom.includes('检查失败'), 'error badge reflects check failure: ' + st.dom);
   assert.ok(st.dom.includes('检查更新失败'), st.dom);
   assert.ok(st.dom.includes('未获取到更新清单'), st.dom);
   assert.equal(await main.ev(`!!document.querySelector('#update-section [data-update-action="check"]')`), true, 're-check button after failure');
@@ -237,14 +242,18 @@ async function run() {
   await main.click('#update-section [data-update-action="check"]');
   st = await waitStatus((s) => s.phase === 'available' && s.version === NEXT_VERSION, 20000, 'available 0.8.0 again');
   await scrollToUpdate();
+  manifestDelayMs = 500; // 让“正在核对清单”的准备阶段可被观察到
   await main.click('#update-section [data-update-action="install"]');
+  const preparing = await waitStatus((s) => s.phase === 'preparing', 5000, 'preparing');
+  assert.ok(preparing.dom.includes('正在确认更新版本'), preparing.dom);
+  manifestDelayMs = 0;
   const mid = await waitStatus((s) => s.phase === 'downloading' && s.downloaded > 0, 15000, 'downloading progress');
   assert.ok(mid.dom.includes('正在下载 v' + NEXT_VERSION), mid.dom);
   assert.equal(await main.ev(`!!document.querySelector('#update-section .update-progress')`), true, 'progress bar visible');
   assert.ok(mid.total === goodBytes.length, 'content length received: ' + mid.total);
   assert.ok((await main.ev(`document.querySelector('.settings-scroll')?.scrollTop ?? 0`)) > 0, 'progress repaint keeps settings scroll position');
   await main.shot('updater-06-downloading', 0);
-  st = await waitStatus((s) => s.phase === 'restarting', 30000, 'verified and ready to restart');
+  st = await waitStatus((s) => s.phase === 'restarting' && s.dom.includes('安装完成，正在重启应用'), 30000, 'verified and ready to restart');
   assert.equal(st.error, null);
   assert.equal(st.version, NEXT_VERSION);
   assert.equal(st.downloaded, goodBytes.length, 'all bytes downloaded');

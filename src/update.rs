@@ -39,6 +39,7 @@ pub enum UpdatePhase {
     Idle,
     Checking,
     Available,
+    Preparing,
     Downloading,
     Verifying,
     Installing,
@@ -67,7 +68,7 @@ pub struct UpdateSnapshot {
     pub total: Option<u64>,
     /// 面向用户的中文错误信息。
     pub error: Option<String>,
-    /// 失败发生的阶段：`check` / `download` / `verify` / `install`。
+    /// 失败发生的阶段：`check` / `prepare` / `download` / `verify` / `install`。
     /// 非 `check` 阶段失败时可以用同一版本重试下载安装。
     pub failed_stage: Option<String>,
 }
@@ -119,6 +120,7 @@ fn is_busy(phase: UpdatePhase) -> bool {
     matches!(
         phase,
         UpdatePhase::Checking
+            | UpdatePhase::Preparing
             | UpdatePhase::Downloading
             | UpdatePhase::Verifying
             | UpdatePhase::Installing
@@ -184,8 +186,9 @@ fn mark_error(app: &AppHandle, stage: &str, message: String) {
     emit_snapshot(app);
 }
 
-/// 只有「已发现的新版本」或「下载/验签/安装失败后的重试」才允许进入下载阶段，
-/// 且前端传来的版本号必须与状态里记录的一致。
+/// 只有「已发现的新版本」或「准备/下载/验签/安装失败后的重试」才允许进入更新流程，
+/// 且前端传来的版本号必须与状态里记录的一致。此函数只负责状态检查与标记 preparing，
+/// 清单重新核对通过后才由 `update_install` 切到 downloading。
 fn prepare_install(inner: &mut Inner, expected_version: &str) -> Result<(), String> {
     if is_busy(inner.phase) {
         return Err("更新正在下载或安装，请稍候".into());
@@ -199,7 +202,7 @@ fn prepare_install(inner: &mut Inner, expected_version: &str) -> Result<(), Stri
         Some(version) if version == expected_version => {}
         _ => return Err("更新版本已变化，请重新检查更新".into()),
     }
-    inner.phase = UpdatePhase::Downloading;
+    inner.phase = UpdatePhase::Preparing;
     inner.downloaded = 0;
     inner.total = None;
     inner.error = None;
@@ -313,7 +316,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateSnapshot, String> {
     }
 }
 
-/// 下载、验签并安装指定版本。成功后：Windows 上插件会静默启动 NSIS 安装器并退出当前进程，
+/// 确认版本、下载、验签并安装指定版本。成功后：Windows 上插件会静默启动 NSIS 安装器并退出当前进程，
 /// 由安装器以 `/R` 重新拉起应用；其他桌面平台在这里调用 `restart()`。
 #[tauri::command]
 pub async fn update_install(app: AppHandle, version: String) -> Result<(), String> {
@@ -333,20 +336,30 @@ pub async fn update_install(app: AppHandle, version: String) -> Result<(), Strin
         Ok(Some(update)) => update,
         Ok(None) => {
             let message = "更新源已没有可用的新版本，请重新检查更新".to_string();
-            mark_error(&app, "check", message.clone());
+            mark_error(&app, "prepare", message.clone());
             return Err(message);
         }
         Err(error) => {
             let message = friendly(&error);
-            mark_error(&app, "check", message.clone());
+            mark_error(&app, "prepare", message.clone());
             return Err(message);
         }
     };
     if update.version != expected {
         let message = "更新清单已发生变化，请重新检查更新".to_string();
-        mark_error(&app, "check", message.clone());
+        mark_error(&app, "prepare", message.clone());
         return Err(message);
     }
+
+    // 清单已核对：从这里开始才真正进入下载阶段。
+    {
+        let mgr = app.state::<UpdateManager>();
+        let mut inner = mgr.lock();
+        inner.phase = UpdatePhase::Downloading;
+        inner.downloaded = 0;
+        inner.total = None;
+    }
+    emit_snapshot(&app);
 
     // 下载阶段：插件在 download() 返回前完成 minisign 验签与版本号绑定校验。
     let app_chunks = app.clone();
@@ -477,6 +490,7 @@ mod tests {
     fn busy_phases_are_guarded() {
         for phase in [
             UpdatePhase::Checking,
+            UpdatePhase::Preparing,
             UpdatePhase::Downloading,
             UpdatePhase::Verifying,
             UpdatePhase::Installing,
@@ -505,7 +519,7 @@ mod tests {
         assert_eq!(inner.phase, UpdatePhase::Available);
 
         assert!(prepare_install(&mut inner, "0.8.0").is_ok());
-        assert_eq!(inner.phase, UpdatePhase::Downloading);
+        assert_eq!(inner.phase, UpdatePhase::Preparing);
         assert_eq!(inner.version.as_deref(), Some("0.8.0"));
         assert!(prepare_install(&mut inner, "0.8.0").is_err());
     }
@@ -519,7 +533,7 @@ mod tests {
             ..Inner::default()
         };
         assert!(prepare_install(&mut inner, "0.8.0").is_ok());
-        assert_eq!(inner.phase, UpdatePhase::Downloading);
+        assert_eq!(inner.phase, UpdatePhase::Preparing);
         assert_eq!(inner.failed_stage, None);
         assert_eq!(inner.error, None);
 
@@ -530,6 +544,16 @@ mod tests {
         };
         assert!(prepare_install(&mut check_failed, "0.8.0").is_err());
         assert_eq!(check_failed.phase, UpdatePhase::Error);
+
+        // 清单刷新（prepare）失败后保留版本号，允许直接重试。
+        let mut prepare_failed = Inner {
+            phase: UpdatePhase::Error,
+            version: Some("0.8.0".into()),
+            failed_stage: Some("prepare".into()),
+            ..Inner::default()
+        };
+        assert!(prepare_install(&mut prepare_failed, "0.8.0").is_ok());
+        assert_eq!(prepare_failed.phase, UpdatePhase::Preparing);
     }
 
     #[test]

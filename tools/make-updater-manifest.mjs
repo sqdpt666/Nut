@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 生成 Tauri updater 的 latest.json（Windows x64 / NSIS）并做发布前自检：
-//   1. 发布标签必须与 tauri.conf.json 的版本一致；
+//   1. 发布标签、tauri.conf.json、package.json、Cargo.toml 的版本必须一致；
 //   2. 必须存在带 createUpdaterArtifacts 产出的 .sig；
 //   3. .sig 的 trusted comment 必须带 version:<版本>（requireSignedVersion 要求）；
 //   4. .sig 使用的签名密钥 ID 必须与 tauri.conf.json 的 plugins.updater.pubkey 匹配；
@@ -35,6 +35,17 @@ const args = parseArgs(process.argv.slice(2));
 const config = JSON.parse(readFileSync(join(root, 'tauri.conf.json'), 'utf8'));
 const version = String(config.version || '').replace(/^v/, '');
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) fail('tauri.conf.json 的 version 不是有效 SemVer：' + config.version);
+
+// 版本号必须在三个清单里一致，否则安装包名、程序版本与更新清单会互相对不上。
+const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+if (String(packageJson.version || '').replace(/^v/, '') !== version) {
+  fail(`package.json 的 version(${packageJson.version}) 与 tauri.conf.json(${version}) 不一致`);
+}
+const cargoToml = readFileSync(join(root, 'Cargo.toml'), 'utf8');
+const cargoVersion = (cargoToml.match(/\[package\][\s\S]*?^\s*version\s*=\s*"([^"]+)"/m) || [])[1];
+if (cargoVersion !== version) {
+  fail(`Cargo.toml [package] 的 version(${cargoVersion || '未找到'}) 与 tauri.conf.json(${version}) 不一致`);
+}
 
 const tag = String(args.tag || ('v' + version));
 if (args.version && String(args.version).replace(/^v/, '') !== version) fail(`--version(${args.version}) 与 tauri.conf.json(${version}) 不一致`);
@@ -98,7 +109,8 @@ const notesFile = args['notes-file'] ? resolve(root, String(args['notes-file']))
 if (existsSync(notesFile)) notes = readFileSync(notesFile, 'utf8').trim();
 if (!notes && typeof args.notes === 'string') notes = args.notes.trim();
 if (!notes) notes = `牢坚果 ${version} 更新。`;
-if (notes.length > 4000) notes = notes.slice(0, 4000).trimEnd() + '\n…';
+const noteChars = Array.from(notes);
+if (noteChars.length > 4000) notes = noteChars.slice(0, 4000).join('').trimEnd() + '\n…';
 
 const assetName = basename(installer);
 const downloadUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`;

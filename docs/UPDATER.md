@@ -5,7 +5,7 @@
 > 设置 → 关于与更新 → 检查更新 → 下载并安装更新（下载 → minisign 验签 → 安装）→ 自动重启
 
 - 更新源（当前只有 GitHub）：`https://github.com/sqdpt666/Nut/releases/latest/download/latest.json`
-- 仅 Windows 桌面端启用；Android 等移动端不支持应用内更新（`supported: false`，设置页不显示该分区）。
+- 桌面端启用（当前只发布 Windows x64 NSIS 安装包）；Android 等移动端不支持应用内更新（`supported: false`，设置页不显示该分区）。
 - 只做**用户手动检查**：应用启动与日常使用不会访问 GitHub；只有点击「检查更新」才会发起网络请求。
 - 不做「热更新」：每次更新都是完整安装包替换 + 重启一次，Rust 后端与界面资源一起更新。
 
@@ -53,7 +53,7 @@
 
 ## 发布一个新版本
 
-1. **同步升级版本号**（三处必须一致）：
+1. **同步升级版本号**（以下必须一致，清单脚本会在发布前校验）：
    - `tauri.conf.json` → `version`
    - `Cargo.toml` → `[package] version`
    - `package.json` → `version`（以及 `package-lock.json` 根版本，推荐用 `npm version <x.y.z> --no-git-tag-version` 同步）
@@ -72,11 +72,11 @@
 5. 打开 GitHub 仓库的 **Actions → Release Windows** 查看运行结果。工作流会：
    - `npx tauri build --bundles nsis` 构建并签名；
    - 运行 `tools/make-updater-manifest.mjs` 生成 `latest.json`，并自检：
-     - 标签版本 = `tauri.conf.json` 版本 = 签名里的 `version:` 可信注释；
+     - 标签版本 = `tauri.conf.json` = `package.json` = `Cargo.toml [package]` 版本 = 签名里的 `version:` 可信注释；
      - `.sig` 的密钥 ID 与 `tauri.conf.json` 内置公钥一致；
      - 清单下载地址与 `plugins.updater.endpoints` 指向同一仓库；
    - 创建 GitHub Release 并上传三个附件：安装包 `.exe`、签名 `.exe.sig`、清单 `latest.json`。
-6. Release 发布后，打开旧版应用 → 设置 → 关于与更新 → 检查更新，即可看到新版本并完成「下载 → 校验 → 安装 → 重启」。
+6. 首个带应用内更新功能的版本需要用户手动安装一次（更早的版本没有更新模块）。从下一个版本开始：打开已安装的旧版应用 → 设置 → 关于与更新 → 检查更新，即可看到新版本并完成「下载 → 校验 → 安装 → 重启」。
 
 > `latest.json` 必须随 Release 一起公开；GitHub 的 `releases/latest` 只指向**已发布**的最新正式版（草稿/预发布不会命中）。若发布后应用仍提示「未获取到更新清单」，请确认该 Release 已发布、不是 Draft/Pre-release，且附件里有名为 `latest.json` 的文件。
 
@@ -101,7 +101,7 @@ node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v0.7.0 --out .tes
 
 ### 本地 WebView2 自动验收（不触碰已安装应用）
 
-`node tools/updater-e2e.mjs` 用真实 WebView2 驱动 debug 构建，并用 `npx tauri signer sign` 在 `.test-results/updater-e2e/` 里生成一个**假的**新版本安装包，通过本地 HTTP fixture 提供清单与文件，覆盖：设置页「关于与更新」、已是最新、清单 404、签名版本不一致、安装包被篡改、下载进度、验签通过。
+`node tools/updater-e2e.mjs` 用真实 WebView2 驱动 debug 构建，并用 `npx tauri signer sign` 在 `.test-results/updater-e2e/` 里生成一个**假的**新版本安装包，通过本地 HTTP fixture 提供清单与文件，覆盖：设置页「关于与更新」、已是最新、清单 404、签名版本不一致、安装包被篡改、下载进度、验签通过（7 个阶段，全程无 WebView 控制台错误）。
 
 该脚本通过两个 **仅 debug 构建读取** 的环境变量工作（release 构建完全不读取）：
 
@@ -113,8 +113,13 @@ node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v0.7.0 --out .tes
 仓库即将公开，任何提交前都必须先扫描密钥与隐私信息：
 
 ```powershell
-gitleaks detect --source . --no-git --redact -v
-# 或对已暂存内容：gitleaks protect --staged --redact -v
+git add -A
+# 扫描即将提交的暂存内容（gitleaks 8.30.1 实测）：零发现才允许提交
+gitleaks git --staged --redact -v .
+# 扫描全部提交历史
+gitleaks git --redact -v .
+# 或扫描指定目录（如 tools/ui/docs）
+gitleaks dir tools --redact -v
 ```
 
 - 确保 `target/`、`.test-results/`、`.screenshots/`、`.android-signing/`、`gen/`、`node_modules/` 均未进入提交（已在 `.gitignore`）。
@@ -152,11 +157,13 @@ gitleaks detect --source . --no-git --redact -v
 }
 ```
 
-`phase` 取值：`idle` / `checking` / `available` / `downloading` / `verifying` / `installing` / `restarting` / `upToDate` / `error`。
+`phase` 取值：`idle` / `checking` / `available` / `preparing` / `downloading` / `verifying` / `installing` / `restarting` / `upToDate` / `error`。
+
+`failedStage` 取值：`check` / `prepare` / `download` / `verify` / `install`。`check` 失败只需重新检查；其余阶段失败会保留已发现的新版本号，可直接重试下载安装（`prepare` 会重新读取并核对清单）。
 
 - 下载进度事件最多约每 120ms 广播一次，界面只替换 `#update-section` 内部，不重建整个设置对话框，因此不会打断滚动位置。
-- 更新进行中（`checking` / `downloading` / `verifying` / `installing` / `restarting`）时，重复的检查或安装请求会被拒绝。
-- 下载、验签或安装失败后可以用同一版本重试；检查失败则只能重新检查。
+- 更新进行中（`checking` / `preparing` / `downloading` / `verifying` / `installing` / `restarting`）时，重复的检查或安装请求会被拒绝。
+- 准备（重新核对清单）、下载、验签或安装失败后可以用同一版本重试；检查失败则只能重新检查。
 - 若下载过程中开启了主密码保护且窗口失焦自动锁定，设置面板会关闭，但 Rust 侧下载继续；解锁后重新打开设置即可看到进度或结果。Windows 上安装成功后由 NSIS 安装器重新拉起应用；重启后若开启主密码保护需要重新解锁。
 
 ## 以后接入 Gitee？

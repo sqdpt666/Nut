@@ -4,11 +4,12 @@
 const updateInvoke = window.__TAURI__?.core?.invoke;
 const updateListen = window.__TAURI__?.event?.listen;
 
-const UPDATE_BUSY = ['checking', 'downloading', 'verifying', 'installing', 'restarting'];
+const UPDATE_BUSY = ['checking', 'preparing', 'downloading', 'verifying', 'installing', 'restarting'];
 const UPDATE_BADGE = {
   idle: ['未检查', 'update'],
   checking: ['检查中', 'update busy'],
   available: ['发现新版本', 'on'],
+  preparing: ['更新中', 'update busy'],
   downloading: ['更新中', 'update busy'],
   verifying: ['更新中', 'update busy'],
   installing: ['更新中', 'update busy'],
@@ -60,11 +61,13 @@ function updateBody(s) {
         <div class="update-actions">${updateInstallButton('下载并安装更新', s.version)}${updateCheckButton('重新检查', 'secondary')}</div>
       </div>`;
     }
+    case 'preparing':
+      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在确认更新版本…</strong><small>正在重新读取更新清单，并核对版本号与用户确认的一致</small></div></div></div>`;
     case 'downloading': {
       const downloaded = Math.max(0, Number(s.downloaded) || 0);
       const total = Number(s.total) > 0 ? Number(s.total) : 0;
       const pct = total ? Math.max(0, Math.min(100, Math.round(downloaded / total * 100))) : 0;
-      const amount = total ? `${updateBytes(downloaded)} / ${updateBytes(total)} · ${pct}%` : `已下载 ${updateBytes(downloaded)}`;
+      const amount = total ? `${updateBytes(downloaded)} / ${updateBytes(total)}` : `已下载 ${updateBytes(downloaded)}`;
       const bar = total
         ? `<div class="update-progress" role="progressbar" aria-label="更新包下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div><span class="update-sub">${updateEsc(amount)}</span>`
         : `<div class="update-progress indeterminate" role="progressbar" aria-label="更新包下载进度"><i></i></div><span class="update-sub">${updateEsc(amount)} · 服务器未提供安装包总大小</span>`;
@@ -87,7 +90,11 @@ function updateBody(s) {
       </div>`;
     case 'error': {
       const fromCheck = !s.failedStage || s.failedStage === 'check';
-      const title = fromCheck ? '检查更新失败' : (s.failedStage === 'verify' ? '更新包校验失败' : s.failedStage === 'install' ? '安装更新失败' : '下载更新失败');
+      const title = fromCheck ? '检查更新失败'
+        : s.failedStage === 'prepare' ? '获取更新信息失败'
+        : s.failedStage === 'verify' ? '更新包校验失败'
+        : s.failedStage === 'install' ? '安装更新失败'
+        : '下载更新失败';
       const retry = !fromCheck && s.version ? updateInstallButton('重试下载并安装', s.version) : updateCheckButton('重新检查', 'primary');
       const secondary = !fromCheck && s.version ? updateCheckButton('重新检查', 'secondary') : '';
       return `<div class="update-card is-error" role="alert">
@@ -97,7 +104,7 @@ function updateBody(s) {
     }
     default:
       return `<div class="update-card">
-        <div class="update-line"><strong>当前版本 ${updateEsc(current)}</strong><span class="update-hint">仅点击检查时访问 GitHub</span></div>
+        <div class="update-line"><strong>当前版本 ${updateEsc(current)}</strong><span class="update-hint">仅手动检查时联网 · 不后台自动检查</span></div>
         <div class="update-actions">${updateCheckButton('检查更新', 'primary')}</div>
       </div>`;
   }
@@ -105,18 +112,21 @@ function updateBody(s) {
 
 function updateInner() {
   const s = updateStatus;
-  const [badgeText, badgeClass] = s ? (UPDATE_BADGE[s.phase] || UPDATE_BADGE.idle) : ['读取中', 'update busy'];
+  let [badgeText, badgeClass] = s ? (UPDATE_BADGE[s.phase] || UPDATE_BADGE.idle) : ['读取中', 'update busy'];
+  if (s?.phase === 'error') {
+    const checkFailed = !s.failedStage || s.failedStage === 'check';
+    [badgeText, badgeClass] = [checkFailed ? '检查失败' : '更新未完成', 'warn'];
+  }
   const body = (updateReady && s)
     ? updateBody(s)
     : `<div class="update-card"><div class="update-state"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在读取版本信息…</strong></div></div></div>`;
-  const current = s?.currentVersion ? ` · 当前版本 ${updateEsc(updateVersionLabel(s.currentVersion))}` : '';
   return `<div class="settings-head">
       <span class="settings-icon update-icon">${updateIcon('refresh')}</span>
-      <div><h3>关于与更新</h3><p>检查并安装新版本，应用会自动重启</p></div>
+      <div><h3>关于与更新</h3><p>检查新版本，确认后安装并自动重启</p></div>
       <span class="settings-badge ${badgeClass}">${updateEsc(badgeText)}</span>
     </div>
     ${body}
-    <p class="settings-footnote update-foot">${updateIcon('shield')}<span>更新包使用 minisign 签名，只有通过内置公钥校验的安装包才会被安装${current}</span></p>`;
+    <p class="settings-footnote update-foot">${updateIcon('shield')}<span>更新包使用 minisign 签名，只有通过内置公钥校验的安装包才会被安装</span></p>`;
 }
 
 /** 设置对话框渲染时调用：返回「关于与更新」分区；移动端或已确认不支持时返回空串。 */
@@ -180,7 +190,7 @@ document.addEventListener('click', (e) => {
 });
 
 if (updateInvoke) {
-  updateListen?.('update-status', (ev) => { setUpdateStatus(ev.payload); }).catch(() => {});
+  if (updateListen) updateListen('update-status', (ev) => { setUpdateStatus(ev.payload); }).catch(() => {});
   updateInvoke('update_status').then(setUpdateStatus).catch(() => {});
 }
 
