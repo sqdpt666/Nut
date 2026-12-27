@@ -87,14 +87,20 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content "$env:USERPROFILE\.tauri\keynest-updater.key" -Raw).Trim()
 npx tauri build --bundles nsis
 
+# 上传与清单统一使用 ASCII 文件名副本：GitHub Release 会剥离附件名中的非 ASCII 字符
+$bundle = "target/release/bundle/nsis"
+Copy-Item "$bundle\牢坚果_1.0.0_x64-setup.exe" "$bundle\keynest_1.0.0_x64-setup.exe"
+Copy-Item "$bundle\牢坚果_1.0.0_x64-setup.exe.sig" "$bundle\keynest_1.0.0_x64-setup.exe.sig"
+
 # 仅生成并自检清单（不联网）；--tag 必须等于 v + 当前 tauri.conf.json 版本
-node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v1.0.0 --out .test-results/updater/latest.json
+node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v1.0.0 --installer "$bundle\keynest_1.0.0_x64-setup.exe" --out .test-results/updater/latest.json
 ```
 
 产物位于 `target/release/bundle/nsis/`：
 
 - `牢坚果_<version>_x64-setup.exe`
 - `牢坚果_<version>_x64-setup.exe.sig`
+- `keynest_<version>_x64-setup.exe`、`.sig`：发布工作流复制出的 ASCII 文件名的同一安装包，用于 GitHub Release 附件与 `latest.json` 下载地址
 - `latest.json`（由上面的脚本生成）
 
 > 版本号不变时，`releases/latest` 指向的清单与当前版本相同，应用只会显示「当前已是最新版本」，不会触发安装。要实测升级链路，需要一个比当前安装版本更高的已发布版本，或使用临时测试仓库/测试密钥构建两个版本。

@@ -66,7 +66,9 @@ const bundleDir = resolve(root, String(args['bundle-dir'] || 'target/release/bun
 let installer = args.installer ? resolve(root, String(args.installer)) : '';
 if (!installer) {
   if (!existsSync(bundleDir) || !statSync(bundleDir).isDirectory()) fail('找不到安装包目录：' + bundleDir + '（请先执行 tauri build --bundles nsis）');
-  const candidates = readdirSync(bundleDir).filter((name) => name.endsWith(`_${version}_x64-setup.exe`));
+  const all = readdirSync(bundleDir).filter((name) => name.endsWith(`_${version}_x64-setup.exe`));
+  const ascii = all.filter((name) => /^[A-Za-z0-9._-]+$/.test(name));
+  const candidates = ascii.length ? ascii : all;
   if (candidates.length !== 1) fail(`在 ${bundleDir} 中期望恰好 1 个 *_${version}_x64-setup.exe，实际 ${candidates.length} 个：${candidates.join(', ') || '无'}`);
   installer = join(bundleDir, candidates[0]);
 }
@@ -113,6 +115,11 @@ const noteChars = Array.from(notes);
 if (noteChars.length > 4000) notes = noteChars.slice(0, 4000).join('').trimEnd() + '\n…';
 
 const assetName = basename(installer);
+// GitHub Release 附件名会剥离非 ASCII 字符；必须上传并使用 ASCII 文件名副本，
+// 否则清单里的下载地址与实际附件名不一致，客户端更新会 404。
+if (!/^[A-Za-z0-9._-]+$/.test(assetName)) {
+  fail(`安装包文件名必须是不含空格/特殊字符的 ASCII 名称（GitHub Release 会剥离非 ASCII 字符）：${assetName}。请用 --installer 指向 ASCII 文件名副本`);
+}
 const downloadUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`;
 const manifest = {
   version,

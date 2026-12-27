@@ -60,14 +60,34 @@ jobs:
           fi
           npx tauri build --bundles nsis
 
-      - name: Generate latest.json
+      - name: Prepare ASCII release assets and generate latest.json
         shell: bash
         run: |
           set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          BUNDLE_DIR="target/release/bundle/nsis"
+          # GitHub Release 附件名会剥离非 ASCII 字符，因此上传与清单统一使用 ASCII 文件名。
+          ASCII_INSTALLER="${BUNDLE_DIR}/keynest_${VERSION}_x64-setup.exe"
+          shopt -s nullglob
+          ALL=( "${BUNDLE_DIR}"/*_"${VERSION}"_x64-setup.exe )
+          SRC=()
+          for candidate in "${ALL[@]}"; do
+            case "$(basename "${candidate}")" in
+              keynest_*) ;;
+              *) SRC+=("${candidate}") ;;
+            esac
+          done
+          if [ "${#SRC[@]}" -ne 1 ] || [ ! -f "${SRC[0]}.sig" ]; then
+            echo "::error::expected exactly one signed installer matching *_${VERSION}_x64-setup.exe, found ${#SRC[@]}"
+            exit 1
+          fi
+          cp "${SRC[0]}" "${ASCII_INSTALLER}"
+          cp "${SRC[0]}.sig" "${ASCII_INSTALLER}.sig"
           node tools/make-updater-manifest.mjs \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${GITHUB_REF_NAME}" \
-            --out target/release/bundle/nsis/latest.json
+            --installer "${ASCII_INSTALLER}" \
+            --out "${BUNDLE_DIR}/latest.json"
 
       - name: Publish GitHub Release
         shell: bash
@@ -77,10 +97,12 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           NOTES_FILE="docs/updater/notes-${VERSION}.md"
+          BUNDLE_DIR="target/release/bundle/nsis"
+          ASCII_INSTALLER="${BUNDLE_DIR}/keynest_${VERSION}_x64-setup.exe"
           ASSETS=(
-            target/release/bundle/nsis/*_"${VERSION}"_x64-setup.exe
-            target/release/bundle/nsis/*_"${VERSION}"_x64-setup.exe.sig
-            target/release/bundle/nsis/latest.json
+            "${ASCII_INSTALLER}"
+            "${ASCII_INSTALLER}.sig"
+            "${BUNDLE_DIR}/latest.json"
           )
           for asset in "${ASSETS[@]}"; do
             if [ ! -f "${asset}" ]; then
