@@ -1,0 +1,11 @@
+{
+  "name": "keynest-ui",
+  "private": true,
+  "version": "0.7.0",
+  "scripts": { "tauri": "tauri", "build:desktop": "tauri build --bundles nsis", "build:android": "tauri android build --apk --target aarch64" },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-barcode-scanner": "2.5.3"
+  },
+  "devDependencies": { "@tauri-apps/cli": "2.13.1" }
+}

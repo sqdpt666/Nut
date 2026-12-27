@@ -1,0 +1,21 @@
+/target/
+/dist/
+/node_modules/
+*.keynest
+/.test-results/
+/.test-tools/
+/.test-profile/
+/.screenshots/
+/.rfd-cache/
+/gen/
+
+/.android-signing/
+
+# 本机密钥与环境变量绝不入库（更新签名私钥保存在仓库外）
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+/.tauri/

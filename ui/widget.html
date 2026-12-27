@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <title>牢坚果 · 桌面挂件</title>
+  <link rel="stylesheet" href="widget.css" />
+  <script type="module" src="widget.js"></script>
+</head>
+<body>
+  <svg class="wg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="w-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 018 0v3"/><path class="solid" d="M12 14a1 1 0 100 2 1 1 0 000-2z"/></symbol>
+      <symbol id="w-pin" viewBox="0 0 24 24"><path d="M9.2 3.8h5.6l-.7 5.1 3.4 3.4H6.5l3.4-3.4z"/><path d="M12 12.3V21"/></symbol>
+      <symbol id="w-desktop" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 17v3.5"/></symbol>
+      <symbol id="w-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13.5V19a1.5 1.5 0 01-1.5 1.5H6A1.5 1.5 0 014.5 19V8.5A1.5 1.5 0 016 7h5.5"/></symbol>
+      <symbol id="w-close" viewBox="0 0 24 24"><path d="M5.5 5.5l13 13m0-13l-13 13"/></symbol>
+      <symbol id="w-check" viewBox="0 0 24 24"><path d="M5 12.5l4.6 4.6L19 7.3"/></symbol>
+      <symbol id="w-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M8 3.5v4M16 3.5v4M4 10h16"/></symbol>
+      <symbol id="w-notes" viewBox="0 0 24 24"><path d="M6 3.5h9l4 4V20.5H6z"/><path d="M14.5 3.5v4.5H19M9 12h6M9 16h4"/></symbol>
+      <symbol id="w-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+      <symbol id="w-clip" viewBox="0 0 24 24"><path d="M8.2 12.7l6.7-6.8a3 3 0 014.3 4.2l-8.8 9a4.8 4.8 0 01-6.8-6.8l8-8.1"/><path d="M9.6 16.2l6.5-6.6"/></symbol>
+      <symbol id="w-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4-3.6 7.6-8 9-4.4-1.4-8-5-8-9V6z"/><path d="M8.5 12l2.4 2.4 4.6-4.8"/></symbol>
+      <symbol id="w-refresh" viewBox="0 0 24 24"><path d="M20 4v5.5h-5.5M4 20v-5.5h5.5"/><path d="M5.3 8.2A7.7 7.7 0 0119 7.4l1 2.1M4 14.5l1 2.1a7.7 7.7 0 0013.7-.8"/></symbol>
+    </defs>
+  </svg>
+  <div id="widget" class="wg-shell" role="region" aria-label="牢坚果桌面挂件">
+    <div class="wg-boot"><span class="wg-boot-mark"><svg class="icon"><use href="#w-lock"></use></svg></span><p>正在载入挂件…</p></div>
+  </div>
+  <div id="wg-toast" class="wg-toast" role="status" aria-live="polite"></div>
+</body>
+</html>

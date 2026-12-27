@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "牢坚果",
+  "version": "0.7.0",
+  "identifier": "com.keynest.passwordvault",
+  "build": { "frontendDist": "./ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "牢坚果 · 密码、任务与笔记",
+        "width": 1240,
+        "height": 800,
+        "minWidth": 860,
+        "minHeight": 600,
+        "center": true,
+        "resizable": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#f6f5f1"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "shortDescription": "默认无需密码的离线加密个人工作台：一个主密码可选开启保护，管理账户、四象限任务与笔记，支持把任务或笔记作为桌面挂件。",
+    "longDescription": "离线加密的个人工作台：默认打开应用不需要密码，需要时可在设置中主动开启密码保护，只需一个主密码。管理账户密码，用四象限整理任务，用笔记保存资料与链接；支持把任务或笔记固定为桌面挂件；生成器支持记住规律及大小写、无符号要求，并可在局域网内端到端同步。系统资料支持映射、复制或移动挂载，跨设备只同步名称。",
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese"]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFQTY2MzNDMDJDOTFFNEMKUldSTUhza0NQR09tdm1HLzkvQUNscmRQLzlZY0JQUCt6bGhFWmZGVHA5b0FYM04vaHdlSEZaMTYK",
+      "endpoints": [
+        "https://github.com/sqdpt666/Nut/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "allowDowngrades": false,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

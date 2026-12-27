@@ -1,0 +1,103 @@
+name: Release Windows
+
+# 推送 v* 标签即发布：构建带签名的 NSIS 安装包 → 生成 latest.json → 创建 GitHub Release。
+# 发布完成后，应用内「设置 → 关于与更新」会从
+# https://github.com/<owner>/<repo>/releases/latest/download/latest.json 读取清单。
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches tauri.conf.json version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./tauri.conf.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "::error::Git tag ${GITHUB_REF_NAME} does not match tauri.conf.json version ${VERSION} (expected v${VERSION}). Bump tauri.conf.json, Cargo.toml and package.json together, then tag again."
+            exit 1
+          fi
+
+      - name: Build signed NSIS installer and updater artifacts
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            echo "::error::Repository secret TAURI_SIGNING_PRIVATE_KEY is missing. See docs/UPDATER.md."
+            exit 1
+          fi
+          npx tauri build --bundles nsis
+
+      - name: Generate latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/make-updater-manifest.mjs \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${GITHUB_REF_NAME}" \
+            --out target/release/bundle/nsis/latest.json
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES_FILE="docs/updater/notes-${VERSION}.md"
+          ASSETS=(
+            target/release/bundle/nsis/*_"${VERSION}"_x64-setup.exe
+            target/release/bundle/nsis/*_"${VERSION}"_x64-setup.exe.sig
+            target/release/bundle/nsis/latest.json
+          )
+          for asset in "${ASSETS[@]}"; do
+            if [ ! -f "${asset}" ]; then
+              echo "::error::missing release asset: ${asset}"
+              exit 1
+            fi
+          done
+          if [ -f "${NOTES_FILE}" ]; then
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "牢坚果 ${GITHUB_REF_NAME}" \
+              --notes-file "${NOTES_FILE}" \
+              --verify-tag \
+              "${ASSETS[@]}"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "牢坚果 ${GITHUB_REF_NAME}" \
+              --generate-notes \
+              --verify-tag \
+              "${ASSETS[@]}"
+          fi

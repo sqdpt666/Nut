@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "牢坚果主窗口与任务/笔记桌面挂件的本地 IPC、剪贴板写入、窗口拖动与浏览器链接打开权限。",
+  "windows": ["main", "widget-*"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-minimize",
+    "core:window:allow-unminimize",
+    "core:window:allow-show",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-set-focus",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-is-always-on-top",
+    "core:window:allow-set-position",
+    "core:window:allow-set-size",
+    "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-read-text",
+    "barcode-scanner:default",
+    "opener:default"
+  ]
+}
