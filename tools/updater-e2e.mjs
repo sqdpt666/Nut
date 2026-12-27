@@ -22,7 +22,8 @@ const prefsPath = resolve(out, 'preferences.json');
 const cdpPort = process.env.KEYNEST_E2E_CDP_PORT || '9363';
 const keyPath = process.env.KEYNEST_E2E_UPDATER_KEY_PATH || join(homedir(), '.tauri', 'keynest-updater.key');
 const CURRENT_VERSION = JSON.parse(readFileSync(join(root, 'tauri.conf.json'), 'utf8')).version;
-const NEXT_VERSION = '0.8.0';
+const NEXT_VERSION = '1.0.1';
+const MISMATCH_VERSION = '1.0.2';
 const N = JSON.stringify;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let child = null;
@@ -207,10 +208,10 @@ async function run() {
 
   // ---------- 4. signed version mismatch (anti-downgrade binding) ----------
   manifestStatus = 200;
-  manifest = buildManifest('0.8.1', '/slow-setup.exe', goodSig); // .sig is signed for 0.8.0 only
+  manifest = buildManifest(MISMATCH_VERSION, '/slow-setup.exe', goodSig); // .sig is signed for NEXT_VERSION only
   await main.click('#update-section [data-update-action="check"]');
-  st = await waitStatus((s) => s.phase === 'available', 20000, 'available 0.8.1');
-  assert.ok(st.dom.includes('发现新版本 v0.8.1'), st.dom);
+  st = await waitStatus((s) => s.phase === 'available', 20000, 'available mismatch version');
+  assert.ok(st.dom.includes('发现新版本 v' + MISMATCH_VERSION), st.dom);
   assert.ok(st.dom.includes('测试更新说明'), 'release notes rendered');
   await scrollToUpdate();
   await main.shot('updater-04-available', 250);
@@ -222,12 +223,12 @@ async function run() {
   assert.equal(await main.ev(`!!document.querySelector('#update-section [data-update-action="install"]')`), true, 'retry install button offered');
   await scrollToUpdate();
   await main.shot('updater-05-signed-version-mismatch', 250);
-  stage('签名版本 0.8.0 与清单 0.8.1 不一致：验签拒绝安装并提示「签名版本不一致」');
+  stage(`签名版本 ${NEXT_VERSION} 与清单 ${MISMATCH_VERSION} 不一致：验签拒绝安装并提示「签名版本不一致」`);
 
   // ---------- 5. tampered installer ----------
   manifest = buildManifest(NEXT_VERSION, '/tampered-setup.exe', goodSig);
   await main.click('#update-section [data-update-action="check"]');
-  st = await waitStatus((s) => s.phase === 'available' && s.version === NEXT_VERSION, 20000, 'available 0.8.0');
+  st = await waitStatus((s) => s.phase === 'available' && s.version === NEXT_VERSION, 20000, 'available next version');
   await main.click('#update-section [data-update-action="install"]');
   st = await waitStatus((s) => s.phase === 'error', 20000, 'tampered installer rejected');
   assert.equal(st.failedStage, 'verify');
@@ -240,7 +241,7 @@ async function run() {
   // ---------- 6. successful download + verification (install launch skipped in debug) ----------
   manifest = buildManifest(NEXT_VERSION, '/slow-setup.exe', goodSig);
   await main.click('#update-section [data-update-action="check"]');
-  st = await waitStatus((s) => s.phase === 'available' && s.version === NEXT_VERSION, 20000, 'available 0.8.0 again');
+  st = await waitStatus((s) => s.phase === 'available' && s.version === NEXT_VERSION, 20000, 'available next version again');
   await scrollToUpdate();
   manifestDelayMs = 500; // 让“正在核对清单”的准备阶段可被观察到
   await main.click('#update-section [data-update-action="install"]');

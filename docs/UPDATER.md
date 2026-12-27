@@ -64,8 +64,8 @@
 4. 提交并推送标签：
 
    ```powershell
-   git tag v0.8.0
-   git push origin v0.8.0
+   git tag v1.0.1
+   git push origin v1.0.1
    ```
 
    标签必须形如 `v<version>`，且与 `tauri.conf.json` 的 `version` 完全一致，否则 `.github/workflows/release.yml` 第一步校验就会失败。
@@ -88,7 +88,7 @@ $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content "$env:USERPROFILE\.tauri\keynest-u
 npx tauri build --bundles nsis
 
 # 仅生成并自检清单（不联网）；--tag 必须等于 v + 当前 tauri.conf.json 版本
-node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v0.7.0 --out .test-results/updater/latest.json
+node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v1.0.0 --out .test-results/updater/latest.json
 ```
 
 产物位于 `target/release/bundle/nsis/`：
@@ -146,8 +146,8 @@ gitleaks dir tools --redact -v
 {
   "supported": true,
   "phase": "downloading",
-  "currentVersion": "0.7.0",
-  "version": "0.8.0",
+  "currentVersion": "1.0.0",
+  "version": "1.0.1",
   "notes": "本次更新说明…",
   "publishedAt": 1798343549,
   "downloaded": 1048576,

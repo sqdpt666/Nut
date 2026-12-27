@@ -174,7 +174,7 @@ async function run() {
   await main.click('#auth-form button[type=submit]');
   await main.wait('!!document.querySelector(".shell .list-pane") && !document.querySelector("#auth-form")', 18000, 'created vault enters accounts');
   let b = await boot();
-  assert.equal(b.version, '0.7.0'); assert.equal(b.passwordProtected, false); assert.equal(b.defaultPage, 'accounts');
+  assert.equal(b.version, JSON.parse(readFileSync(resolve(root, 'tauri.conf.json'), 'utf8')).version); assert.equal(b.passwordProtected, false); assert.equal(b.defaultPage, 'accounts');
   assert.equal(b.vault.schema, 7); assert.equal(b.vault.unlocked, true); assert.equal(b.vault.hasLocalSlot, true); assert.equal(b.vault.hasPasswordSlot, false);
   let raw = rawVault(); let prefs = readPrefs();
   assert.ok(prefs.passwordlessToken && prefs.passwordlessToken.length >= 40, 'device token stored locally');

@@ -7,7 +7,7 @@
 //   5. 清单中的下载地址必须与 plugins.updater.endpoints 指向同一个 GitHub 仓库。
 //
 // 用法：
-//   node tools/make-updater-manifest.mjs --repo owner/repo --tag v0.8.0 [--out latest.json]
+//   node tools/make-updater-manifest.mjs --repo owner/repo --tag v1.0.1 [--out latest.json]
 //        [--installer path] [--bundle-dir target/release/bundle/nsis] [--notes-file path]
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
