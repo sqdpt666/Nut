@@ -4,7 +4,7 @@
 
 ![牢坚果 0.7.0：默认无需密码，一键创建保险库](docs/screenshots/v07-01-create-passwordless.png)
 
-> **兼容性说明**：内部 crate 名、应用标识 `com.keynest.passwordvault`、数据目录、可执行文件名 `keynest.exe` 与邀请前缀 `keynest://pair/2/` 沿用现有标识，已有安装的保险库、偏好与局域网配对可直接继续升级使用。
+> **兼容性说明**：应用标识已改为 `nut.pengtao666.top`（域名 `top.pengtao666.nut` 的反向写法）。内部 crate 名、可执行文件名 `keynest.exe` 与邀请前缀 `keynest://pair/2/` 沿用现有标识，以免破坏局域网配对与同步协议。首次以新标识启动时，会把旧标识 `%APPDATA%\com.keynest.passwordvault` 下的保险库、偏好与资料**复制**到新目录，旧目录保留作备份。
 
 ## 0.7.0 更新：更少密码，更顺手的界面
 
@@ -101,7 +101,7 @@
 4. 任务管理：Q1 重要且紧急·立即做；Q2 重要不紧急·计划做；Q3 紧急不重要·委托处理；Q4 不重要不紧急·稍后做。支持标题、详情、来源、截止日期、完成状态、搜索、已完成列表与恢复；并发编辑保留「· 冲突副本」。笔记可关联任务并被任务反查引用。
 5. 资料挂载：任务/笔记可映射原文件、复制或移动文件到 `<保险库>.materials/<资料ID>/`；解除引用或删除记录从不删除磁盘文件；其他设备只同步资料名称。`.materials` 中复制/移入的副本是普通磁盘文件，不随保险库额外加密，请依赖系统账户权限与磁盘加密。
 6. 生成密码可在解锁后直接使用；随机强密码支持长度 8–128、字符类型预设（全部 / 大小写+数字无符号 / 仅大小写字母与自定义），勾选类型保证至少各出现一次；按规律生成支持固定前缀 + 网址信息 + 可选结尾 + 字符要求，并可命名记住规律（仅本机加密保存，最多 100 条，不参与同步）。
-7. 默认数据位置 `%APPDATA%\com.keynest.passwordvault\vault.kv`，本机偏好为同目录 `preferences.json`；可用 `.\keynest.exe --vault .\private.keynest` 指定路径。资料目录与所选保险库同级；备份/搬迁时请把保险库、资料目录与（默认无密码时）本机偏好一并处理，或开启密码保护后只携带保险库与资料目录。
+7. 默认数据位置 `%APPDATA%\nut.pengtao666.top\vault.kv`，本机偏好为同目录 `preferences.json`；可用 `.\keynest.exe --vault .\private.keynest` 指定路径。资料目录与所选保险库同级；备份/搬迁时请把保险库、资料目录与（默认无密码时）本机偏好一并处理，或开启密码保护后只携带保险库与资料目录。从旧标识目录升级时首次启动自动复制旧资料，旧目录不会被删除。
 8. 设备同步：Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` 双向认证、一次性二维码邀请默认 120 秒过期、仅接受局域网/回环地址，需主机确认后才传输。账户、任务、笔记均带版本向量、删除墓碑与确定性冲突副本。
 
 ### 应用内在线升级（Windows 桌面版）
@@ -155,7 +155,7 @@
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 
 cargo fmt --check
-cargo test --lib -- --test-threads=1       # 43 项：生成器 9 + 同步 9 + 保险库 17 + 本机偏好/挂件层级 2 + 在线升级 6
+cargo test --lib -- --test-threads=1       # 44 项：生成器 9 + 同步 9 + 保险库 17 + 本机偏好/挂件层级 2 + 在线升级 6 + 本机资料迁移 1
 node tools/v07-e2e.mjs                      # 0.7 真实 WebView2 + Win32 层序验收（16 阶段，使用 target/debug/keynest.exe）
 node tools/updater-e2e.mjs                  # 在线升级 7 阶段真实 WebView2 验收（本地签名 fixture；不启动真实安装器）
 cargo run --release -- --vault .\my-test.keynest
@@ -164,17 +164,18 @@ npx tauri build --bundles nsis              # target/release/bundle/nsis/牢坚�
 
 `tools/v07-e2e.mjs` 使用虚构数据与隔离的 `--vault`、`KEYNEST_E2E_PREFERENCES_PATH`、`WEBVIEW2_USER_DATA_FOLDER`，不会接触真实用户保险库。debug-only 测试挂具仅用于自动化：`KEYNEST_E2E_KEEP_UNLOCKED`、`KEYNEST_E2E_ATTACH_DIR`、`KEYNEST_E2E_PREFERENCES_PATH`，release 构建不读取这些变量；在线升级另有两个 debug-only 验收变量 `KEYNEST_E2E_UPDATER_ENDPOINT`、`KEYNEST_E2E_UPDATER_SKIP_INSTALL`（release 构建同样不读取），详见 [docs/UPDATER.md](docs/UPDATER.md)。`tools/` 下 0.2–0.6 的旧验收脚本（`e2e.mjs`、`work-e2e.mjs`、`sync-e2e.mjs`、`v04-e2e.mjs`、`v05-e2e.mjs`、`v06-e2e.mjs`）对应当时的多密码/验证模式界面，仅作历史参考，不适用于 0.7 新流程；其核心加密、同步、工作区与迁移逻辑由 Rust 单元测试持续覆盖。
 
-### 验收覆盖摘要（43 项单元测试通过 + v07 16 阶段 + 在线升级 7 阶段通过）
+### 验收覆盖摘要（44 项单元测试通过 + v07 16 阶段 + 在线升级 7 阶段通过）
 
 | 范围 | 实测 |
 | --- | --- |
-| Rust 单元测试 | **43 项通过**：生成器 9、同步 9、保险库 17（含 v1–v6 原子迁移到 schema 7、单主密码开关、随机凭证轮换、加密载荷与并发冲突、资料挂载等）、本机偏好/挂件层级 2（默认 desktop、取值校验、旧 0.7.0 `pinned` 迁移与序列化往返）、在线升级 6（阶段守卫、版本匹配与重试规则、错误文案、快照序列化、说明截断） |
+| Rust 单元测试 | **44 项通过**：生成器 9、同步 9、保险库 17（含 v1–v6 原子迁移到 schema 7、单主密码开关、随机凭证轮换、加密载荷与并发冲突、资料挂载等）、本机偏好/挂件层级 2（默认 desktop、取值校验、旧 0.7.0 `pinned` 迁移与序列化往返）、在线升级 6（阶段守卫、版本匹配与重试规则、错误文案、快照序列化、说明截断）、本机资料迁移 1（旧标识目录首次复制、不覆盖新数据、旧目录保留） |
 | `node tools/v07-e2e.mjs` | **16 阶段通过**：默认无密码创建与 schema 7 磁盘断言；账户 CRUD 回归与密码生成器随机/规律两页界面；默认展示页面三种取值冷重启；任务/笔记创建；**任务挂件默认「贴在桌面」**（Win32 检查 `WS_EX_NOACTIVATE`/`WS_EX_TOOLWINDOW`、非 `WS_EX_TOPMOST`、位于主窗口 z 序之下、焦点尝试后仍沉降）与内容/勾选回写；**单挂件图钉切换「置顶最上层」**（`WS_EX_TOPMOST`、清除 `NOACTIVATE`、位于主窗口 z 序之上）再切回；**设置全局层级**立即作用于所有已固定挂件（top 与 desktop 两方向）且新挂件继承默认；笔记挂件实时刷新、挂件/主界面取消固定；挂件冷重启恢复桌面层与“在应用中打开”；主动开启一个主密码与设置项清理；单主密码解锁/提示/错误拒绝；保护状态下冷重启与挂件锁定不泄密；修改主密码与提示；关闭保护恢复默认；删除任务联动关闭挂件；桌面/390×844 无横向溢出且零控制台错误。 |
 | `node tools/updater-e2e.mjs` | **7 阶段通过**（真实 WebView2 + 本地 HTTP fixture，仅 debug 构建可用）：设置页「关于与更新」；已是最新；清单 404；签名版本与清单不一致被拒绝；安装包被篡改被 minisign 验签拒绝并允许重试；下载进度 → 验签通过 → 进入安装/重启阶段（debug 钩子不真正启动安装器）；全程零控制台错误。另有本地 release 构建的 `.exe` / `.sig` / `latest.json` 自检通过，gitleaks 8.30.1 扫描暂存区与提交历史零发现。 |
 
 ### 已知限制
 
 - **桌面挂件仅 Windows 桌面版**；Android 版未针对 0.7.0 重新构建/真机验证，0.5/0.6 APK 不具备新界面、桌面挂件与 schema 7 读取能力。
+- **Android 包名/applicationId 已改为 `nut.pengtao666.top`**：旧版 `com.keynest.passwordvault` 的 Android 安装会被系统视为另一个应用，应用沙箱内的数据不会自动迁移；桌面端（Windows）会自动复制旧标识目录。
 - **默认无密码是降低本机门禁的便利默认，不是强保护。** 能读取本机设置或操作当前系统账户的人可查看全部数据；丢失随机凭证且未开启主密码时无法解密。请在共享设备或需要防他人打开时主动开启一个主密码。
 - 密码保护的自动锁定沿用失焦/最小化锁定：主窗口与挂件之间切换焦点不会误锁；切到其他应用会自动锁定内存会话并清除界面明文（挂件转为已锁定占位）。Windows 原生文件选择框未由自动化点选；跨卷移动的复制回退未做断电/磁盘满故障注入。
 - 桌面层级已通过真实 Win32 扩展样式与 z 序验证（默认 desktop：非 `WS_EX_TOPMOST`、`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`、位于主窗口之下；top：`WS_EX_TOPMOST` 且位于主窗口之上）。桌面层保持为独立顶层工具窗口并 `SetWindowPos(HWND_BOTTOM)` 沉底，未使用 `SetParent` 挂到 Progman/WorkerW；真实鼠标拖拽轨迹与 Win+D 显示桌面后的表现未做系统级自动化。挂件的位置/尺寸恢复未覆盖多显示器 DPI 热插拔；完全离屏时会回退到主屏右下角。

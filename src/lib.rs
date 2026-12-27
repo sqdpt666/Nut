@@ -10,7 +10,7 @@ pub use generator::random_entropy_bits;
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -32,6 +32,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 pub const PRODUCT: &str = "牢坚果";
+/// 旧版本使用的应用标识。改为域名反向标识后，仅用于首次启动时复制旧配置目录。
+pub const LEGACY_APP_IDENTIFIER: &str = "com.keynest.passwordvault";
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 type CommandResult<T> = Result<T, String>;
@@ -377,6 +379,87 @@ pub fn app_paths(app: &AppHandle) -> (PathBuf, PathBuf) {
         return (config.join("vault.kv"), PathBuf::from(path));
     }
     (config.join("vault.kv"), config.join("preferences.json"))
+}
+
+fn copy_profile_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("创建迁移目录失败：{e}"))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("读取旧配置目录失败：{e}"))? {
+        let entry = entry.map_err(|e| format!("读取旧配置目录条目失败：{e}"))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("读取配置条目类型失败：{e}"))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_profile_dir(&from, &to)?;
+        } else if file_type.is_file() {
+            fs::copy(&from, &to).map_err(|e| format!("复制 {} 失败：{e}", from.display()))?;
+        }
+        // 符号链接等特殊文件不复制，避免把外部路径带入新配置目录。
+    }
+    Ok(())
+}
+
+/// 把旧应用标识目录下的本机资料复制到新标识目录（仅首次迁移）。
+///
+/// 只有目标目录尚无 `preferences.json` / `vault.kv`，且旧目录至少包含其一时才复制；
+/// 复制包含保险库备份文件与 `<保险库>.materials` 资料目录。旧目录保持原样不删除，
+/// 目标目录里已有的同名条目不会被覆盖。成功执行复制时返回 `Ok(true)`。
+pub fn migrate_legacy_profile(legacy_dir: &Path, target_dir: &Path) -> Result<bool, String> {
+    if legacy_dir == target_dir || !legacy_dir.is_dir() {
+        return Ok(false);
+    }
+    if target_dir.join("preferences.json").exists() || target_dir.join("vault.kv").exists() {
+        return Ok(false);
+    }
+    if !legacy_dir.join("preferences.json").exists() && !legacy_dir.join("vault.kv").exists() {
+        return Ok(false);
+    }
+    let target_name = target_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("profile");
+    let staging =
+        target_dir.with_file_name(format!("{target_name}.migrating-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    let result = (|| -> Result<(), String> {
+        copy_profile_dir(legacy_dir, &staging)?;
+        fs::create_dir_all(target_dir).map_err(|e| format!("创建新配置目录失败：{e}"))?;
+        for entry in fs::read_dir(&staging).map_err(|e| format!("读取迁移暂存目录失败：{e}"))?
+        {
+            let entry = entry.map_err(|e| format!("读取迁移暂存条目失败：{e}"))?;
+            let to = target_dir.join(entry.file_name());
+            if to.exists() {
+                continue;
+            }
+            if fs::rename(entry.path(), &to).is_err() {
+                let file_type = entry
+                    .file_type()
+                    .map_err(|e| format!("读取迁移条目类型失败：{e}"))?;
+                if file_type.is_file() {
+                    fs::copy(entry.path(), &to)
+                        .map_err(|e| format!("写入 {} 失败：{e}", to.display()))?;
+                }
+            }
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result.map(|_| true)
+}
+
+/// 由新的应用标识目录启动时，把旧标识目录的本机资料复制过来。
+/// Debug 验收使用隔离的 `KEYNEST_E2E_PREFERENCES_PATH`，不得触碰真实用户配置。
+fn migrate_legacy_config_dir(app: &AppHandle) {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("KEYNEST_E2E_PREFERENCES_PATH").is_some() {
+        return;
+    }
+    let (Ok(base), Ok(target)) = (app.path().config_dir(), app.path().app_config_dir()) else {
+        return;
+    };
+    let legacy = base.join(LEGACY_APP_IDENTIFIER);
+    let _ = migrate_legacy_profile(&legacy, &target);
 }
 
 #[tauri::command]
@@ -980,6 +1063,7 @@ pub fn run() -> Result<(), String> {
         })
         .setup(move |app| {
             let (default_vault, preferences_path) = app_paths(app.handle());
+            migrate_legacy_config_dir(app.handle());
             let path = if let Some(path) = explicit.as_ref() {
                 path.clone()
             } else {
@@ -1232,5 +1316,46 @@ mod preference_tests {
         assert_eq!(normalize_widget_layer(&round.widget_layer), "top");
         assert_eq!(round.widgets[0].effective_layer(), "top");
         assert!(round.widgets[0].pinned);
+    }
+
+    #[test]
+    fn legacy_profile_is_copied_once_and_never_overwrites_new_data() {
+        let base = std::env::temp_dir().join(format!("keynest-migration-{}", uuid::Uuid::new_v4()));
+        let legacy = base.join(LEGACY_APP_IDENTIFIER);
+        let target = base.join("nut.pengtao666.top");
+        let material = legacy.join("vault.kv.materials").join("m1");
+        fs::create_dir_all(&material).unwrap();
+        fs::write(legacy.join("vault.kv"), b"ciphertext").unwrap();
+        fs::write(legacy.join("preferences.json"), b"{}").unwrap();
+        fs::write(material.join("note.txt"), b"material-bytes").unwrap();
+
+        assert!(migrate_legacy_profile(&legacy, &target).unwrap());
+        assert_eq!(fs::read(target.join("vault.kv")).unwrap(), b"ciphertext");
+        assert_eq!(fs::read(target.join("preferences.json")).unwrap(), b"{}");
+        assert_eq!(
+            fs::read(
+                target
+                    .join("vault.kv.materials")
+                    .join("m1")
+                    .join("note.txt")
+            )
+            .unwrap(),
+            b"material-bytes"
+        );
+        assert!(legacy.join("vault.kv").exists(), "旧目录必须保留作备份");
+
+        // 目标已有数据后不再迁移，也不会覆盖新版本写入的保险库。
+        fs::write(target.join("vault.kv"), b"newer-ciphertext").unwrap();
+        assert!(!migrate_legacy_profile(&legacy, &target).unwrap());
+        assert_eq!(
+            fs::read(target.join("vault.kv")).unwrap(),
+            b"newer-ciphertext"
+        );
+
+        // 旧目录不存在或没有本机资料时什么也不做。
+        let empty_target = base.join("empty-target");
+        assert!(!migrate_legacy_profile(&base.join("missing"), &empty_target).unwrap());
+        assert!(!empty_target.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }

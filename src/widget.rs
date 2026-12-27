@@ -320,6 +320,9 @@ pub(crate) mod platform {
                     // A desktop-layer card must never hold keyboard focus; hand
                     // it back to the main window if something focused it.
                     if let Some(main) = event_app.get_webview_window("main") {
+                        // Moving focus between our own windows must not count
+                        // as leaving the app and auto-lock the vault.
+                        event_app.state::<AppState>().suppress_autolock_for(1500);
                         let _ = main.set_focus();
                     }
                     // Windows raises the window as part of the activation that
