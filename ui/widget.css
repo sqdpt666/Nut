@@ -30,6 +30,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #f3f0e8; }
 .wg-mark { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(142, 210, 190, .17); border: 1px solid rgba(170, 226, 208, .2); color: #c8f0e2; flex: none; pointer-events: none; }
 .wg-mark .icon { width: 21px; height: 21px; }
 .wg-kind { font-size: 12px; font-weight: 600; letter-spacing: .02em; color: #dcefe9; white-space: nowrap; pointer-events: none; }
+.wg-count { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #f4fffb; font-family: var(--mono); font-size: 11.5px; font-weight: 600; vertical-align: 1px; }
 .wg-layer-tag { font-style: normal; font-weight: 500; font-size: 12px; letter-spacing: .01em; color: #a9c9c5; margin-left: 6px; padding-left: 7px; border-left: 1px solid rgba(190, 225, 216, .22); }
 .wg-layer-tag.top { color: #ffd58f; }
 .wg-grip { flex: 1; height: 18px; pointer-events: none; }
@@ -55,6 +56,14 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #f3f0e8; }
 .wg-done-pill { padding: 3px 8px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--muted); background: #f0f2ec; border: 1px solid #dfe4da; }
 .wg-title { margin: 8px 0 0; font-family: "Segoe UI Variable Display", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; font-size: 17px; line-height: 1.45; letter-spacing: -.01em; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .wg-title.done { text-decoration: line-through; color: #7f918b; }
+.wg-board { display: flex; flex-direction: column; gap: 12px; }
+.wg-board-item { padding-bottom: 12px; border-bottom: 1px dashed #e1e6dc; }
+.wg-board-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.wg-board-item .wg-text { -webkit-line-clamp: 3; margin-top: 6px; }
+.wg-board-item.is-done .wg-q { opacity: .65; }
+.wg-title-link { display: block; width: 100%; padding: 0; margin: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; border-radius: 6px; }
+.wg-title-link:hover .wg-title { color: var(--accent-dark); }
+.wg-title-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .wg-task-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 0; }
 .wg-check { flex: none; width: 24px; height: 24px; margin-top: 1px; border-radius: 50%; border: 1.6px solid #a6bfb5; background: var(--paper); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; transition: background-color .15s, border-color .15s, transform .12s; }
 .wg-check:hover { border-color: var(--accent); transform: scale(1.05); }
@@ -64,6 +73,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #f3f0e8; }
 .wg-check-wrap { flex: 1; min-width: 0; }
 .wg-text { margin: 10px 0 0; font-size: 13px; line-height: 1.75; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .wg-text.empty { color: var(--faint); }
+.wg-inline-figure { display: block; margin: 8px 0; max-width: 100%; }
+.wg-inline-figure img { display: block; max-width: 100%; max-height: 260px; height: auto; object-fit: contain; border-radius: 10px; border: 1px solid #dbe3da; background: #fff; }
 .wg-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
 .wg-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; background: #f2f3ed; border: 1px solid #e2e6dc; color: var(--muted); font-size: 12px; line-height: 1.45; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wg-chip .icon { width: 12px; height: 12px; }
@@ -90,6 +101,22 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #f3f0e8; }
 .wg-note-body { margin-top: 11px; padding-top: 11px; border-top: 1px dashed #dfe4d8; font-size: 13px; line-height: 1.85; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .wg-note-body .muted { color: var(--faint); }
 .wg-note-body a { color: var(--accent); }
+
+/* compact / edge-docked strip */
+.wg-shell.wg-is-collapsed { border-radius: 14px; }
+.wg-shell.wg-vertical { border-radius: 13px; }
+.wg-compact { height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 7px 0 10px; background: linear-gradient(105deg, #142e33, #1b4043 65%, #1e4a49); color: #eaf6f1; cursor: move; user-select: none; -webkit-user-select: none; }
+.wg-compact[data-vertical="true"] { flex-direction: column; padding: 10px 0 7px; gap: 5px; }
+.wg-compact .wg-mark { flex: none; }
+.wg-compact-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; letter-spacing: .01em; color: #e2f4ee; pointer-events: none; }
+.wg-compact[data-vertical="true"] .wg-compact-label { writing-mode: vertical-rl; text-orientation: mixed; text-overflow: clip; flex: 1; min-height: 0; max-width: 100%; }
+.wg-compact-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.wg-compact[data-vertical="true"] .wg-compact-actions { flex-direction: column; }
+.wg-compact-btn { width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: #bdd7d3; display: grid; place-items: center; cursor: pointer; padding: 0; transition: background-color .15s, color .15s; }
+.wg-compact-btn:hover { background: rgba(255, 255, 255, .13); color: #fff; }
+.wg-compact-btn:focus-visible { outline: 2px solid #8fe0cb; outline-offset: 1px; }
+.wg-compact-btn.wg-close:hover { background: rgba(219, 92, 72, .36); color: #fff; }
+.wg-compact-btn .icon { width: 15px; height: 15px; }
 
 /* state cards */
 .wg-state { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px 26px 16px; overflow: auto; }

@@ -12,7 +12,7 @@ if (workRoot) {
     editing: null, selectedTaskId: null, selectedNoteId: null, mobileDetail: false,
     taskQuery: '', noteQuery: '', noteCategory: '全部', showDone: false, confirm: null,
     verifiedTask: null, verifiedNote: null, taskToken: null, noteToken: null, verifying: false,
-    pins: new Set(),
+    pins: new Set(), resume: null,
   };
   const perView = () => typeof window.__keynestIsPerView === 'function' && window.__keynestIsPerView();
   let noticeTimer = 0;
@@ -38,7 +38,29 @@ if (workRoot) {
   };
   const todayIso = () => { const d = new Date(); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
   const nf = text => String(text || '').toLocaleLowerCase();
-  const snippet = (text, max = 82) => { const clean = String(text || '').replace(/\s+/g, ' ').trim(); const chars = Array.from(clean); return chars.length > max ? chars.slice(0, max).join('') + '…' : clean; };
+  const WORK_BODY_MAX = 2000000;
+  const IMAGE_RE = /!\[([^\]]*)\]\((data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+)\)/g;
+  const plainBody = text => String(text ?? '').replace(/!\[[^\]]*\]\(data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+\)/g, '[图片]');
+  const hasRichImages = text => {
+    IMAGE_RE.lastIndex = 0;
+    const yes = IMAGE_RE.test(String(text ?? ''));
+    IMAGE_RE.lastIndex = 0;
+    return yes;
+  };
+  const richTextHtml = (text, emptyHtml = '') => {
+    const value = String(text ?? '');
+    if (!value.trim()) return emptyHtml;
+    let html = '', last = 0, match;
+    IMAGE_RE.lastIndex = 0;
+    while ((match = IMAGE_RE.exec(value))) {
+      if (match.index > last) html += wEsc(value.slice(last, match.index));
+      html += `<figure class="wk-inline-figure"><img src="${match[2]}" alt="${wEsc(match[1] || '图片')}" loading="lazy" /></figure>`;
+      last = match.index + match[0].length;
+    }
+    if (last < value.length) html += wEsc(value.slice(last));
+    return html || emptyHtml;
+  };
+  const snippet = (text, max = 82) => { const clean = plainBody(text).replace(/\s+/g, ' ').trim(); const chars = Array.from(clean); return chars.length > max ? chars.slice(0, max).join('') + '…' : clean; };
 
   function taskById(id) { return (W.data?.tasks || []).find(t => t.id === id) || null; }
   function noteById(id) { return (W.data?.notes || []).find(n => n.id === id) || null; }
@@ -141,13 +163,25 @@ if (workRoot) {
   async function open(tab = 'tasks') {
     if (!workRoot || !window.__TAURI__) return;
     if (W.open) { if ((tab === 'tasks' || tab === 'notes') && tab !== W.tab) await switchTab(tab); return; }
-    W.open = true; W.tab = tab === 'notes' ? 'notes' : 'tasks'; W.data = null; W.editing = null;
-    W.selectedTaskId = null; W.selectedNoteId = null; W.mobileDetail = false; W.confirm = null;
+    const nextTab = tab === 'notes' ? 'notes' : 'tasks';
+    const resume = W.resume && W.resume.tab === nextTab ? W.resume : null;
+    if (W.resume && !resume) W.resume = null;
+    W.open = true; W.tab = nextTab; W.data = null; W.editing = null;
+    if (resume) {
+      W.selectedTaskId = resume.selectedTaskId || null;
+      W.selectedNoteId = resume.selectedNoteId || null;
+      W.mobileDetail = Boolean(resume.mobileDetail);
+      W.resume = null;
+    } else {
+      W.mobileDetail = false;
+    }
+    W.confirm = null;
     W.error = ''; W.notice = ''; W.busy = false; W.loading = true; W.taskQuery = ''; W.noteQuery = ''; W.noteCategory = '全部'; W.showDone = false;
     clearVerifications(false);
     workRoot.setAttribute('aria-hidden', 'false'); document.body.classList.add('work-open');
+    window.__keynestWorkPageChanged?.(W.tab);
     render();
-    try { W.data = await workInvoke('work_get'); await refreshPins(false); }
+    try { W.data = await workInvoke('work_get'); await refreshPins(false); reconcileSelection(); }
     catch (e) { W.error = wErr(e); }
     finally { W.loading = false; render(); }
   }
@@ -157,6 +191,12 @@ if (workRoot) {
     document.body.classList.remove('work-open');
   }
   function handleLocked() {
+    if (W.open) {
+      W.resume = {
+        tab: W.tab, selectedTaskId: W.selectedTaskId, selectedNoteId: W.selectedNoteId,
+        mobileDetail: Boolean(W.mobileDetail),
+      };
+    }
     W.open = false; W.data = null; W.editing = null; W.selectedTaskId = null; W.selectedNoteId = null;
     W.confirm = null; W.busy = false; W.loading = false; W.error = ''; W.notice = ''; W.taskQuery = ''; W.noteQuery = ''; W.mobileDetail = false;
     clearVerifications(false); W.verifying = false;
@@ -181,6 +221,7 @@ if (workRoot) {
     if (!W.open || !guardDirty()) return;
     W.open = false; W.data = null; W.editing = null; W.confirm = null;
     clearVerifications(); clearDecryptedDom(); syncNav(null);
+    window.__keynestWorkClosed?.();
   }
   async function lock() {
     if (W.editing?.dirty) { W.error = '当前有未保存的修改，请先保存或取消再锁定。'; render(); return; }
@@ -193,10 +234,11 @@ if (workRoot) {
     if (tab === W.tab) return;
     if (!guardDirty()) return;
     if (perView()) {
-      if (W.tab === 'tasks') { clearTaskVerification(); W.selectedTaskId = null; }
-      else { clearNoteVerification(); W.selectedNoteId = null; }
+      if (W.tab === 'tasks') clearTaskVerification();
+      else clearNoteVerification();
     }
     W.tab = tab; W.editing = null; W.confirm = null; W.mobileDetail = false; clearMessages(); render();
+    window.__keynestWorkPageChanged?.(W.tab);
   }
 
   function syncNav(tab) {
@@ -253,7 +295,7 @@ if (workRoot) {
 
   // ---------- Tasks ----------
   function taskHaystack(t, notes) {
-    return nf([t.title, t.details, t.source, t.dueDate, ...(t.materials || []).map(m => m.name), ...(t.noteIds || []).map(id => notes.get(id)?.title || '')].join(' '));
+    return nf([t.title, plainBody(t.details), t.source, t.dueDate, ...(t.materials || []).map(m => m.name), ...(t.noteIds || []).map(id => notes.get(id)?.title || '')].join(' '));
   }
   function dueBadge(t) {
     if (!t.dueDate || t.completed) return '';
@@ -336,9 +378,10 @@ if (workRoot) {
     const linkedHtml = linked.length ? linked.map(n => `<button type="button" class="wk-link-note" data-work-action="open-note" data-id="${wEsc(n.id)}">${wIcon('notes')}<span><strong>${wEsc(n.title)}</strong><small>${wEsc(n.category)} · ${wEsc(perView() ? '打开时验证并查看正文' : snippet(n.body, 54) || '暂无正文')}</small></span>${wIcon('chevron')}</button>`).join('') : '<p class="wk-hint">暂无关联笔记</p>';
     return `<article class="wk-detail wk-task-view">
       <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="task-back" aria-label="返回任务看板">${wIcon('back')}</button><div class="wk-detail-context"><span class="wk-context">任务详情</span><span class="wk-status-pill ${t.completed ? 'done' : ''}" id="wk-task-status-pill">${t.completed ? '已完成' : '进行中'}</span></div><div class="wk-detail-actions"><button type="button" class="wk-btn wk-sm wk-pin-toggle ${isPinned('task', t.id) ? 'is-pinned' : ''}" data-work-action="pin-task" data-id="${wEsc(t.id)}" title="${isPinned('task', t.id) ? '取消桌面挂件' : '挂到桌面'}" aria-pressed="${isPinned('task', t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('pin')}<span>${isPinned('task', t.id) ? '已挂桌面' : '挂到桌面'}</span></button><button type="button" class="wk-btn wk-sm" data-work-action="edit-task" data-id="${wEsc(t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('edit')}编辑</button><button type="button" class="wk-btn wk-sm wk-danger-ghost" data-work-action="delete-task" data-id="${wEsc(t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('trash')}删除</button></div></header>
-      <div class="wk-detail-title-row"><span class="wk-qbadge ${QUADS[t.quadrant - 1]?.cls || 'q4'}">Q${t.quadrant}</span><h2>${wEsc(t.title)}</h2></div>
+      <div class="wk-detail-title-row" title="双击内容直接编辑"><span class="wk-qbadge ${QUADS[t.quadrant - 1]?.cls || 'q4'}">Q${t.quadrant}</span><h2>${wEsc(t.title)}</h2></div>
       <div class="wk-quad-caption">${wEsc(QUADS[t.quadrant - 1]?.title || '')} · ${wEsc(QUADS[t.quadrant - 1]?.short || '')}</div>
-      <p class="wk-detail-body ${t.details ? '' : 'muted'}">${t.details ? wEsc(t.details) : '暂无补充详情'}</p>
+      <p class="wk-edit-hint">${wIcon('edit')}双击内容直接编辑</p>
+      <div class="wk-detail-body ${t.details ? '' : 'muted'}" title="双击内容直接编辑">${t.details ? richTextHtml(t.details) : '暂无补充详情'}</div>
       <dl class="wk-facts"><div><dt>来源</dt><dd>${t.source ? wEsc(t.source) : '<span class="muted">未填写</span>'}</dd></div><div><dt>截止日期</dt><dd>${t.dueDate ? `<span class="${!t.completed && t.dueDate < todayIso() ? 'wk-overdue' : ''}">${wEsc(t.dueDate)}</span>` : '<span class="muted">未设置</span>'}</dd></div><div><dt>最近更新</dt><dd title="${wEsc(fmtTime(t.updatedAt))}">${wEsc(fmtShort(t.updatedAt))}</dd></div></dl>
       <div class="wk-detail-foot"><button type="button" class="wk-toggle-done ${t.completed ? 'done' : ''}" data-work-action="toggle-task" data-id="${wEsc(t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('check')}<span>${t.completed ? '标记为未完成' : '标记为已完成'}</span></button></div>
       ${renderMaterials('task', t.id, t.materials || [])}
@@ -356,7 +399,7 @@ if (workRoot) {
       <fieldset class="wk-field wk-quad-pick"><legend>放在哪个象限？</legend><div class="wk-quad-grid">${qOptions}</div></fieldset>
       <div class="wk-two"><div class="wk-field"><label for="wk-task-source">任务来源 <span>选填</span></label><input id="wk-task-source" type="text" maxlength="40" list="wk-source-list" autocomplete="off" placeholder="口头 / 微信 / ERP / 邮件" value="${wEsc(d.source)}" /><datalist id="wk-source-list"><option value="口头"></option><option value="微信"></option><option value="ERP"></option><option value="邮件"></option><option value="会议"></option><option value="其他"></option></datalist></div><div class="wk-field"><label for="wk-task-due">截止日期 <span>选填</span></label><input id="wk-task-due" type="date" value="${wEsc(d.dueDate)}" /></div></div>
       <label class="wk-complete-check"><input id="wk-task-completed" type="checkbox" ${d.completed ? 'checked' : ''} /><span>${wIcon('check')}已完成</span></label>
-      <div class="wk-field"><label for="wk-task-details">补充详情 <span>选填</span></label><textarea id="wk-task-details" rows="5" maxlength="200000" placeholder="补充说明…">${wEsc(d.details)}</textarea></div>
+      <div class="wk-field wk-body-field"><label for="wk-task-details">补充详情 <span>选填 · 可直接粘贴图片</span></label><textarea id="wk-task-details" class="wk-rich-input" rows="5" maxlength="${WORK_BODY_MAX}" placeholder="补充说明，或直接粘贴图片…">${wEsc(d.details)}</textarea><div class="wk-rich-preview" data-rich-preview="task" aria-label="补充详情预览" ${hasRichImages(d.details) ? '' : 'hidden'}>${richTextHtml(d.details)}</div></div>
       <section class="wk-linked"><header><h3>可作为依据的笔记 <span>${notes.length}</span>${wHelp('勾选后可在任务详情中直接打开。')}</h3></header>${linkedChecks}</section>
       ${existing ? renderMaterials('task', existing.id, existing.materials || []) : renderPendingMaterials('任务')}
       <footer class="wk-editor-foot"><span class="wk-unsaved ${e.dirty ? 'dirty' : ''}">${e.dirty ? '有未保存的修改' : ''}</span><div><button type="button" class="wk-btn" data-work-action="cancel-edit">取消</button><button type="button" class="wk-btn wk-primary" data-work-action="save-task" ${W.busy ? 'disabled' : ''}>保存任务</button></div></footer>
@@ -364,7 +407,7 @@ if (workRoot) {
   }
 
   // ---------- Notes ----------
-  function noteHaystack(n) { return nf([n.title, n.body, n.sourceUrl, n.category, ...(n.materials || []).map(m => m.name)].join(' ')); }
+  function noteHaystack(n) { return nf([n.title, plainBody(n.body), n.sourceUrl, n.category, ...(n.materials || []).map(m => m.name)].join(' ')); }
   function noteCard(n, selected) {
     return `<button type="button" class="wk-note-card ${selected ? 'selected' : ''}" data-work-action="open-note" data-id="${wEsc(n.id)}" aria-pressed="${selected}">
       <span class="wk-note-card-top"><span class="wk-cat ${catClass(n.category)}">${wEsc(n.category)}</span><time>${wEsc(fmtShort(n.updatedAt))}</time></span>
@@ -399,9 +442,10 @@ if (workRoot) {
     const usedBy = users.length ? users.map(t => `<button type="button" class="wk-link-note" data-work-action="open-task" data-id="${wEsc(t.id)}">${wIcon('task')}<span><strong>${wEsc(t.title)}</strong><small>${wEsc(QUADS[t.quadrant - 1]?.title || '')} · ${t.completed ? '已完成' : '进行中'}</small></span>${wIcon('chevron')}</button>`).join('') : '<p class="wk-hint">暂无引用</p>';
     return `<article class="wk-detail wk-note-view">
       <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="note-back" aria-label="返回笔记列表">${wIcon('back')}</button><div><span class="wk-cat ${catClass(n.category)}">${wEsc(n.category)}</span><span class="wk-updated">更新于 ${wEsc(fmtTime(n.updatedAt))}</span></div><div class="wk-detail-actions"><button type="button" class="wk-btn wk-sm wk-pin-toggle ${isPinned('note', n.id) ? 'is-pinned' : ''}" data-work-action="pin-note" data-id="${wEsc(n.id)}" title="${isPinned('note', n.id) ? '取消桌面挂件' : '挂到桌面'}" aria-pressed="${isPinned('note', n.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('pin')}<span>${isPinned('note', n.id) ? '已挂桌面' : '挂到桌面'}</span></button><button type="button" class="wk-btn wk-sm" data-work-action="edit-note" data-id="${wEsc(n.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('edit')}编辑</button><button type="button" class="wk-btn wk-sm wk-danger-ghost" data-work-action="delete-note" data-id="${wEsc(n.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('trash')}删除</button></div></header>
-      <h2 class="wk-note-title">${wEsc(n.title)}</h2>
+      <h2 class="wk-note-title" title="双击内容直接编辑">${wEsc(n.title)}</h2>
+      <p class="wk-edit-hint">${wIcon('edit')}双击内容直接编辑</p>
       ${n.sourceUrl ? `<button type="button" class="wk-source-link" data-work-action="open-url" data-url="${wEsc(n.sourceUrl)}" title="${wEsc(n.sourceUrl)}">${wIcon('globe')}<span>${wEsc(n.sourceUrl)}</span>${wIcon('arrow')}</button>` : ''}
-      <div class="wk-note-body">${n.body ? wEsc(n.body) : '<p class="muted">暂无正文</p>'}</div>
+      <div class="wk-note-body" title="双击内容直接编辑">${n.body ? richTextHtml(n.body) : '<p class="muted">暂无正文</p>'}</div>
       ${renderMaterials('note', n.id, n.materials || [])}
       <section class="wk-linked"><header><h3>被这些任务引用 <span>${users.length}</span>${wHelp('任务只保存引用；删除笔记会自动解除链接。')}</h3></header>${usedBy}</section>
     </article>`;
@@ -412,7 +456,7 @@ if (workRoot) {
       <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="cancel-edit" aria-label="取消并返回">${wIcon('back')}</button><div class="wk-detail-context"><span class="wk-context">${e.id ? '编辑笔记' : '新建笔记'}</span></div><div class="wk-detail-actions"><button type="button" class="wk-btn wk-sm" data-work-action="cancel-edit">取消</button><button type="button" class="wk-btn wk-primary wk-sm" data-work-action="save-note" ${W.busy ? 'disabled' : ''}>${wIcon('check')}${W.busy ? '保存中…' : '保存笔记'}</button></div></header>
       <div class="wk-field"><label for="wk-note-title">笔记标题 <em>必填</em></label><input id="wk-note-title" type="text" maxlength="200" autocomplete="off" placeholder="输入笔记标题" value="${wEsc(d.title)}" /></div>
       <div class="wk-two"><div class="wk-field"><label for="wk-note-category-input">分类</label><select id="wk-note-category-input" class="wk-select">${CATS.map(c => `<option value="${c}" ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div><div class="wk-field"><label for="wk-note-url">参考网址 <span>选填</span></label><input id="wk-note-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://…" value="${wEsc(d.sourceUrl)}" /></div></div>
-      <div class="wk-field wk-body-field"><label for="wk-note-body">正文</label><textarea id="wk-note-body" rows="13" maxlength="200000" placeholder="输入或粘贴正文…">${wEsc(d.body)}</textarea></div>
+      <div class="wk-field wk-body-field"><label for="wk-note-body">正文 <span>可直接粘贴图片</span></label><textarea id="wk-note-body" class="wk-rich-input" rows="13" maxlength="${WORK_BODY_MAX}" placeholder="输入正文，或直接粘贴图片…">${wEsc(d.body)}</textarea><div class="wk-rich-preview" data-rich-preview="note" aria-label="正文预览" ${hasRichImages(d.body) ? '' : 'hidden'}>${richTextHtml(d.body)}</div></div>
       ${existing ? renderMaterials('note', existing.id, existing.materials || []) : renderPendingMaterials('笔记')}
       <footer class="wk-editor-foot"><span class="wk-unsaved ${e.dirty ? 'dirty' : ''}">${e.dirty ? '有未保存的修改' : ''}</span><div><button type="button" class="wk-btn" data-work-action="cancel-edit">取消</button><button type="button" class="wk-btn wk-primary" data-work-action="save-note" ${W.busy ? 'disabled' : ''}>保存笔记</button></div></footer>
     </form>`;
@@ -440,20 +484,28 @@ if (workRoot) {
   }
 
   // ---------- Actions ----------
-  function beginTaskEdit(id, quadrant = 2) {
+  function beginTaskEdit(id, quadrant = 2, focusField = 'title') {
     if (!id && perView()) clearTaskVerification();
     const t = id ? fullTask(id) : null;
     const targetQuad = Number(quadrant) >= 1 && Number(quadrant) <= 4 ? Number(quadrant) : 2;
     W.editing = { kind: 'task', id: t?.id || null, dirty: false, draft: t ? payloadFromTask(t) : { title: '', details: '', quadrant: targetQuad, source: '', dueDate: '', completed: false, noteIds: [] } };
     W.selectedTaskId = t?.id || null; W.mobileDetail = true; clearMessages(); render();
-    setTimeout(() => document.getElementById('wk-task-title')?.focus(), 0);
+    setTimeout(() => {
+      const el = document.getElementById(focusField === 'details' ? 'wk-task-details' : 'wk-task-title');
+      el?.focus();
+      if (focusField === 'details' && el) { try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
+    }, 0);
   }
-  function beginNoteEdit(id) {
+  function beginNoteEdit(id, focusField = 'title') {
     if (!id && perView()) clearNoteVerification();
     const n = id ? fullNote(id) : null;
     W.editing = { kind: 'note', id: n?.id || null, dirty: false, draft: n ? payloadFromNote(n) : { title: '', body: '', sourceUrl: '', category: '资料' } };
     W.selectedNoteId = n?.id || null; W.mobileDetail = true; clearMessages(); render();
-    setTimeout(() => document.getElementById('wk-note-title')?.focus(), 0);
+    setTimeout(() => {
+      const el = document.getElementById(focusField === 'body' ? 'wk-note-body' : 'wk-note-title');
+      el?.focus();
+      if (focusField === 'body' && el) { try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
+    }, 0);
   }
   function readTaskForm() {
     const val = id => document.getElementById(id)?.value || '';
@@ -485,6 +537,76 @@ if (workRoot) {
       if (val('wk-note-url') !== undefined) d.sourceUrl = val('wk-note-url');
       if (val('wk-note-category-input') !== undefined) d.category = val('wk-note-category-input');
     }
+  }
+  function updateRichPreview(kind) {
+    const preview = document.querySelector(`[data-rich-preview="${kind}"]`);
+    if (!preview || !W.editing) return;
+    const value = kind === 'task' ? W.editing.draft.details : W.editing.draft.body;
+    const show = hasRichImages(value);
+    preview.hidden = !show;
+    preview.innerHTML = show ? richTextHtml(value) : '';
+  }
+  function markEditingDirty() {
+    if (!W.editing) return;
+    syncDraftFromDom(); W.editing.dirty = true;
+    const marker = document.querySelector('.wk-editor .wk-unsaved');
+    if (marker) { marker.textContent = '有未保存的修改'; marker.classList.add('dirty'); }
+    updateRichPreview(W.editing.kind);
+  }
+  const MAX_CLIPBOARD_DATA_URL = 240000;
+  function fileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+  function loadEditorImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('图片格式无法识别'));
+      img.src = src;
+    });
+  }
+  async function clipboardImageDataUrl(file) {
+    if (!file || !/^image\/(?:png|jpeg|jpg|webp|bmp|gif)$/i.test(file.type || '')) throw new Error('不支持该图片格式');
+    if (file.size > 30 * 1024 * 1024) throw new Error('图片超过 30MB');
+    const src = await fileAsDataUrl(file);
+    const img = await loadEditorImage(src);
+    const sourceW = img.naturalWidth || 1, sourceH = img.naturalHeight || 1;
+    const longest = Math.max(sourceW, sourceH);
+    let maxSide = Math.min(1920, longest);
+    let quality = 0.86;
+    let mime = file.type === 'image/png' && file.size <= 140 * 1024 ? 'image/png' : 'image/jpeg';
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const scale = Math.min(1, maxSide / longest);
+      const width = Math.max(1, Math.round(sourceW * scale)), height = Math.max(1, Math.round(sourceH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('无法处理图片');
+      if (mime === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, width, height); }
+      ctx.drawImage(img, 0, 0, width, height);
+      let url;
+      try { url = canvas.toDataURL(mime, quality); }
+      catch { mime = 'image/jpeg'; url = canvas.toDataURL(mime, quality); }
+      if (/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url) && url.length <= MAX_CLIPBOARD_DATA_URL) return url;
+      if (mime === 'image/png') mime = 'image/jpeg';
+      maxSide = Math.max(320, Math.round(maxSide * 0.8));
+      quality = Math.max(0.55, quality - 0.06);
+    }
+    throw new Error('图片压缩后仍然过大');
+  }
+  function insertAtTextSelection(editor, text) {
+    const start = editor.selectionStart ?? editor.value.length;
+    const end = editor.selectionEnd ?? start;
+    const before = editor.value.slice(0, start), after = editor.value.slice(end);
+    const prefix = before && !before.endsWith('\n') ? '\n' : '';
+    const suffix = after && !after.startsWith('\n') ? '\n' : '';
+    editor.setRangeText(`${prefix}${text}${suffix}`, start, end, 'end');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
   }
   async function saveTask() {
     if (!W.editing || W.editing.kind !== 'task' || W.busy) return;
@@ -595,11 +717,13 @@ if (workRoot) {
       if (pinned) {
         await workInvoke('widget_close', { kind, id });
         W.pins.delete(key);
-        W.notice = '已取消桌面挂件';
+        W.notice = kind === 'task' ? '已从任务卡移除' : '已取消桌面挂件';
       } else {
         const result = await workInvoke('widget_open', { kind, id });
         W.pins.add(key);
-        W.notice = result?.existing ? '挂件已在桌面显示' : '已挂到桌面 · 标题栏可拖动，图标可切换层级';
+        W.notice = result?.existing
+          ? (kind === 'task' ? '已在桌面任务卡显示' : '挂件已在桌面显示')
+          : (kind === 'task' ? '已加入桌面任务卡 · 拖到边缘可吸附' : '已挂到桌面 · 标题栏可拖动，图标可切换层级');
       }
     } catch (e) { W.error = wErr(e); }
     finally { W.busy = false; render(); }
@@ -621,6 +745,7 @@ if (workRoot) {
       W.tab = 'notes'; W.selectedNoteId = id; W.selectedTaskId = null;
     }
     W.mobileDetail = true; render();
+    window.__keynestWorkPageChanged?.(W.tab);
   }
   function mobileBack(kind) {
     if (!guardDirty()) return;
@@ -653,12 +778,12 @@ if (workRoot) {
         W.tab = 'tasks'; W.selectedTaskId = t.id;
         W.editing = W.editing?.kind === 'note' && W.editing.dirty ? W.editing : null;
         if (W.verifiedNote || W.noteToken) clearNoteVerification();
-        W.mobileDetail = true; clearMessages(); render(); break;
+        W.mobileDetail = true; clearMessages(); window.__keynestWorkPageChanged?.('tasks'); render(); break;
       }
       case 'verify-task': {
         if (W.verifying) break;
         const t = await verifyTaskFor(el.dataset.id, `查看任务「${taskById(el.dataset.id)?.title || ''}」的详情与资料`, true);
-        if (t) { W.tab = 'tasks'; W.selectedTaskId = t.id; W.mobileDetail = true; clearMessages(); render(); }
+        if (t) { W.tab = 'tasks'; W.selectedTaskId = t.id; W.mobileDetail = true; clearMessages(); window.__keynestWorkPageChanged?.('tasks'); render(); }
         break;
       }
       case 'edit-task': {
@@ -683,12 +808,12 @@ if (workRoot) {
         W.tab = 'notes'; W.selectedNoteId = n.id;
         W.editing = W.editing?.kind === 'task' && W.editing.dirty ? W.editing : null;
         if (W.verifiedTask || W.taskToken) clearTaskVerification();
-        W.mobileDetail = true; clearMessages(); render(); break;
+        W.mobileDetail = true; clearMessages(); window.__keynestWorkPageChanged?.('notes'); render(); break;
       }
       case 'verify-note': {
         if (W.verifying) break;
         const n = await verifyNoteFor(el.dataset.id, `查看笔记「${noteById(el.dataset.id)?.title || ''}」的正文与资料`, true);
-        if (n) { W.tab = 'notes'; W.selectedNoteId = n.id; W.mobileDetail = true; clearMessages(); render(); }
+        if (n) { W.tab = 'notes'; W.selectedNoteId = n.id; W.mobileDetail = true; clearMessages(); window.__keynestWorkPageChanged?.('notes'); render(); }
         break;
       }
       case 'edit-note': {
@@ -730,13 +855,61 @@ if (workRoot) {
     const el = e.target;
     if (el.id === 'wk-task-search') { W.taskQuery = el.value; const pos = el.selectionStart; render(); const next = document.getElementById('wk-task-search'); if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} } return; }
     if (el.id === 'wk-note-search') { W.noteQuery = el.value; const pos = el.selectionStart; render(); const next = document.getElementById('wk-note-search'); if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} } return; }
-    if (W.editing && el.closest('.wk-editor')) { syncDraftFromDom(); W.editing.dirty = true; const marker = el.closest('.wk-editor')?.querySelector('.wk-unsaved'); if (marker) { marker.textContent = '有未保存的修改'; marker.classList.add('dirty'); } }
+    if (W.editing && el.closest('.wk-editor')) markEditingDirty();
   });
   document.addEventListener('change', e => {
     if (!W.open) return;
     const el = e.target;
     if (el.id === 'wk-note-category') { W.noteCategory = el.value; render(); return; }
-    if (W.editing && el.closest('.wk-editor')) { syncDraftFromDom(); W.editing.dirty = true; const marker = el.closest('.wk-editor')?.querySelector('.wk-unsaved'); if (marker) { marker.textContent = '有未保存的修改'; marker.classList.add('dirty'); } }
+    if (W.editing && el.closest('.wk-editor')) markEditingDirty();
+  });
+  document.addEventListener('paste', async e => {
+    if (!W.open || !W.editing) return;
+    const editor = e.target?.closest?.('.wk-rich-input');
+    if (!editor) return;
+    const files = [];
+    for (const item of Array.from(e.clipboardData?.items || [])) {
+      if (item.kind === 'file' && /^image\//i.test(item.type || '')) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (!files.length) {
+      for (const file of Array.from(e.clipboardData?.files || [])) {
+        if (/^image\//i.test(file.type || '')) files.push(file);
+      }
+    }
+    if (!files.length) return;
+    e.preventDefault();
+    const editorId = editor.id, kind = W.editing.kind;
+    try {
+      const tokens = [];
+      for (const file of files.slice(0, 6)) tokens.push(`![图片](${await clipboardImageDataUrl(file)})`);
+      const current = document.getElementById(editorId);
+      if (!current || !W.editing) return;
+      const payload = tokens.join('\n');
+      if (current.value.length + payload.length + 2 > WORK_BODY_MAX) throw new Error('内容已达长度上限，无法再粘贴图片');
+      insertAtTextSelection(current, payload);
+      markEditingDirty();
+      window.toast?.(tokens.length > 1 ? `已粘贴 ${tokens.length} 张图片` : '图片已粘贴');
+    } catch (err) {
+      window.toast?.('粘贴图片失败：' + wErr(err), 'error');
+    }
+  });
+  document.addEventListener('dblclick', e => {
+    if (!W.open || W.editing || W.busy || W.verifying) return;
+    if (e.target.closest('button, a, input, textarea, select, [contenteditable="true"], .wk-editor, [data-work-action]')) return;
+    const taskView = e.target.closest('.wk-task-view');
+    if (taskView && W.selectedTaskId && taskById(W.selectedTaskId)) {
+      if (!guardDirty()) return;
+      beginTaskEdit(W.selectedTaskId, undefined, e.target.closest('.wk-detail-body') ? 'details' : 'title');
+      return;
+    }
+    const noteView = e.target.closest('.wk-note-view');
+    if (noteView && W.selectedNoteId && noteById(W.selectedNoteId)) {
+      if (!guardDirty()) return;
+      beginNoteEdit(W.selectedNoteId, e.target.closest('.wk-note-body') ? 'body' : 'title');
+    }
   });
   document.addEventListener('submit', e => { if (W.open && e.target.closest('#work-root')) e.preventDefault(); });
   document.addEventListener('keydown', e => {

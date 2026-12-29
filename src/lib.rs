@@ -58,6 +58,10 @@ pub const DEFAULT_PAGE_TASKS: &str = "tasks";
 pub const DEFAULT_PAGE_NOTES: &str = "notes";
 pub const WIDGET_LAYER_DESKTOP: &str = "desktop";
 pub const WIDGET_LAYER_TOP: &str = "top";
+pub const WIDGET_DOCK_LEFT: &str = "left";
+pub const WIDGET_DOCK_RIGHT: &str = "right";
+pub const WIDGET_DOCK_TOP: &str = "top";
+pub const WIDGET_DOCK_BOTTOM: &str = "bottom";
 
 /// Widget z-order mode. `desktop` keeps the card in the desktop layer: it is
 /// a non-activating tool window sunk to the bottom of the normal window stack,
@@ -68,6 +72,18 @@ pub fn normalize_widget_layer(value: &str) -> &'static str {
         WIDGET_LAYER_TOP
     } else {
         WIDGET_LAYER_DESKTOP
+    }
+}
+
+/// Normalize the screen edge a widget is docked to. An empty string means the
+/// card is floating freely.
+pub fn normalize_widget_dock(value: &str) -> &'static str {
+    match value.trim().to_ascii_lowercase().as_str() {
+        WIDGET_DOCK_LEFT => WIDGET_DOCK_LEFT,
+        WIDGET_DOCK_RIGHT => WIDGET_DOCK_RIGHT,
+        WIDGET_DOCK_TOP => WIDGET_DOCK_TOP,
+        WIDGET_DOCK_BOTTOM => WIDGET_DOCK_BOTTOM,
+        _ => "",
     }
 }
 
@@ -90,6 +106,18 @@ pub struct WidgetPref {
     /// `desktop` (default for new widgets) or `top`. Empty in 0.7.0 files.
     #[serde(default)]
     pub layer: String,
+    /// Whether the widget is collapsed into a compact edge strip.
+    #[serde(default)]
+    pub collapsed: bool,
+    /// Edge the widget snapped to: `left`, `right`, `top`, `bottom` or empty.
+    #[serde(default)]
+    pub dock: String,
+    /// Logical position of the compact strip while collapsed. The regular
+    /// `x`/`y`/`width`/`height` stay reserved for the expanded card.
+    #[serde(default)]
+    pub collapsed_x: Option<f64>,
+    #[serde(default)]
+    pub collapsed_y: Option<f64>,
 }
 
 impl WidgetPref {
@@ -1190,6 +1218,8 @@ pub fn run() -> Result<(), String> {
             widget::platform::widget_toggle_task,
             widget::platform::widget_set_layer,
             widget::platform::set_default_widget_layer,
+            widget::platform::widget_snap,
+            widget::platform::widget_set_collapsed,
             widget::platform::widget_close,
             widget::platform::widget_focus_main,
             update::update_status,
@@ -1268,6 +1298,44 @@ mod preference_tests {
         assert_eq!(normalize_widget_layer(""), "desktop");
         let widget = WidgetPref::default();
         assert_eq!(widget.effective_layer(), "desktop");
+    }
+
+    #[test]
+    fn widget_collapse_and_dock_defaults_serialize_round_trip() {
+        let widget = WidgetPref::default();
+        assert!(!widget.collapsed);
+        assert_eq!(widget.dock, "");
+        assert_eq!(normalize_widget_dock(" left "), "left");
+        assert_eq!(normalize_widget_dock("RIGHT"), "right");
+        assert_eq!(normalize_widget_dock("top"), "top");
+        assert_eq!(normalize_widget_dock("bottom"), "bottom");
+        assert_eq!(normalize_widget_dock("middle"), "");
+
+        let collapsed = WidgetPref {
+            kind: "task".into(),
+            id: "t1".into(),
+            x: Some(100.0),
+            y: Some(120.0),
+            width: Some(352.0),
+            height: Some(316.0),
+            collapsed: true,
+            dock: "right".into(),
+            collapsed_x: Some(1320.0),
+            collapsed_y: Some(360.0),
+            ..WidgetPref::default()
+        };
+        let encoded = serde_json::to_string(&collapsed).unwrap();
+        assert!(encoded.contains("\"collapsed\":true"));
+        assert!(encoded.contains("\"dock\":\"right\""));
+        let decoded: WidgetPref = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, collapsed);
+
+        // Older preferences without the new fields still deserialize cleanly.
+        let legacy: WidgetPref =
+            serde_json::from_str(r#"{"kind":"note","id":"n1","layer":"desktop"}"#).unwrap();
+        assert!(!legacy.collapsed);
+        assert_eq!(legacy.dock, "");
+        assert_eq!(legacy.collapsed_x, None);
     }
 
     #[test]

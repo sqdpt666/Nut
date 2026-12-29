@@ -16,7 +16,9 @@ pub const MAX_MATERIALS_PER_RECORD: usize = 128;
 pub const MAX_MATERIALS: usize = 40_000;
 pub const TASK_TITLE_MAX: usize = 160;
 pub const NOTE_TITLE_MAX: usize = 200;
-pub const MAX_BODY_CHARS: usize = 200_000;
+/// Task details and note bodies can embed compressed pasted images as data
+/// URLs, so their encrypted text budget is larger than plain metadata.
+pub const MAX_BODY_CHARS: usize = 2_000_000;
 
 pub const CATEGORIES: [&str; 6] = ["资料", "网址", "数据", "素材", "笔记", "其他"];
 pub const QUADRANT_LABELS: [&str; 4] = [

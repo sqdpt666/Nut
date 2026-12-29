@@ -98,7 +98,7 @@ function freshState() {
   let collapsed = false;
   try { collapsed = localStorage.getItem(SIDEBAR_PREF) === '1'; } catch {}
   return {
-    view:'loading', version:'', path:'', initialized:false, unlocked:false, recoveryPending:false, passwordProtected:false, schema:null, defaultPage:'accounts', widgetLayer:'desktop', widgets:[], sidebarCollapsed:collapsed,
+    view:'loading', version:'', path:'', initialized:false, unlocked:false, recoveryPending:false, passwordProtected:false, schema:null, defaultPage:'accounts', lastPage:null, widgetLayer:'desktop', widgets:[], sidebarCollapsed:collapsed,
     entries:[], search:'', selectedId:null, draft:null, savedKey:'', saving:false, editingId:null, passwordVisible:false, detailError:'', mobileDetail:false,
     authError:'', attempt:0, busy:false,
     patterns:[],
@@ -107,6 +107,12 @@ function freshState() {
   };
 }
 state = freshState();
+
+function setActivePage(page) {
+  if (page === 'accounts' || page === 'tasks' || page === 'notes') state.lastPage = page;
+}
+window.__keynestWorkPageChanged = page => setActivePage(page);
+window.__keynestWorkClosed = () => setActivePage('accounts');
 
 function toast(message, kind = 'success') {
   const root = $('#toast-root');
@@ -254,10 +260,15 @@ function afterVaultReady() {
 async function openDefaultPage() {
   if (!state.unlocked) return;
   try {
-    if (state.defaultPage === 'tasks' || state.defaultPage === 'notes') {
-      await window.__keynestWork?.open(state.defaultPage);
-    } else if (window.__keynestWork?.isOpen?.()) {
-      window.__keynestWork.close();
+    const page = state.lastPage || state.defaultPage;
+    if (page === 'tasks' || page === 'notes') {
+      await window.__keynestWork?.open(page);
+    } else {
+      if (window.__keynestWork?.isOpen?.()) {
+        window.__keynestWork.close();
+        if (window.__keynestWork?.isOpen?.()) return;
+      }
+      setActivePage('accounts');
     }
   } catch {}
 }
@@ -1236,6 +1247,7 @@ async function handleAction(action, el, event) {
         window.__keynestWork.close();
         if (window.__keynestWork.isOpen()) break;
       }
+      setActivePage('accounts');
       if (state.mobileDetail && !isDirty()) { state.mobileDetail = false; render(); }
       $('#search')?.focus(); break;
     case 'toggle-sidebar':
@@ -1326,7 +1338,11 @@ async function handleAction(action, el, event) {
     case 'open-work-notes':
       if (state.busy || dialog || generator) break;
     if (isDirty()) { toast('请先保存或取消当前修改', 'warn'); break; }
-      await window.__keynestWork?.open(action === 'open-work-tasks' ? 'tasks' : 'notes');
+      {
+        const wasOpen = Boolean(window.__keynestWork?.isOpen?.());
+        await window.__keynestWork?.open(action === 'open-work-tasks' ? 'tasks' : 'notes');
+        if (!wasOpen && window.__keynestWork?.isOpen?.()) setActivePage(action === 'open-work-tasks' ? 'tasks' : 'notes');
+      }
       break;
     case 'lock-vault': await lockNow(true); break;
     case 'choose-path': {
@@ -1429,6 +1445,7 @@ async function openRecordInApp(target) {
   if (!target || !['task','note'].includes(target.kind) || !state.unlocked) return;
     if (isDirty()) { toast('请先保存或取消当前修改', 'warn'); return; }
   state.pendingRecord = null;
+  setActivePage(target.kind === 'task' ? 'tasks' : 'notes');
   try {
     await window.__keynestWork?.open(target.kind === 'task' ? 'tasks' : 'notes');
     await window.__keynestWork?.openRecord?.(target.kind, target.id);
