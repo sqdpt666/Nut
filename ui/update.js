@@ -23,6 +23,7 @@ let updateReady = false;
 let updatePending = false;
 
 const updateEsc = (text) => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const updateHelp = (text, label = '说明') => `<button type="button" class="help-tip" data-help="${updateEsc(text)}" aria-label="${updateEsc(label)}">?</button>`;
 const updateIcon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
 const updateBytes = (n) => {
   n = Math.max(0, Number(n) || 0);
@@ -50,19 +51,19 @@ function updateBody(s) {
   const current = updateVersionLabel(s.currentVersion || '0.0.0');
   switch (s.phase) {
     case 'checking':
-      return `<div class="update-card"><div class="update-state"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在检查更新…</strong><small>正在读取 GitHub Releases 上的最新版本清单</small></div></div></div>`;
+      return `<div class="update-card"><div class="update-state"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在检查更新…</strong><small>读取 GitHub Releases 最新版本</small></div></div></div>`;
     case 'available': {
       const notes = s.notes ? `<div class="update-notes" tabindex="0" role="region" aria-label="更新说明">${updateEsc(s.notes)}</div>` : '';
       const when = updateWhen(s.publishedAt);
       return `<div class="update-card is-available">
         <div class="update-version"><strong>发现新版本 ${updateEsc(version)}</strong><small>当前 ${updateEsc(current)}${when ? ` · 发布于 ${updateEsc(when)}` : ''}</small></div>
         ${notes}
-        <p class="update-notice">${updateIcon('info')}<span>下载完成后自动校验签名并安装，应用会重启一次。请先保存正在编辑的内容。</span></p>
+        <p class="update-notice">${updateIcon('info')}<span>下载后校验签名并安装，应用会重启一次。</span></p>
         <div class="update-actions">${updateInstallButton('下载并安装更新', s.version)}${updateCheckButton('重新检查', 'secondary')}</div>
       </div>`;
     }
     case 'preparing':
-      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在确认更新版本…</strong><small>正在重新读取更新清单，并核对版本号与用户确认的一致</small></div></div></div>`;
+      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在确认更新版本…</strong><small>核对更新清单与版本号</small></div></div></div>`;
     case 'downloading': {
       const downloaded = Math.max(0, Number(s.downloaded) || 0);
       const total = Number(s.total) > 0 ? Number(s.total) : 0;
@@ -74,18 +75,18 @@ function updateBody(s) {
       return `<div class="update-card is-progress" role="status">
         <div class="update-progress-head"><strong>正在下载 ${updateEsc(version)}</strong><span>${total ? updateEsc(pct + '%') : ''}</span></div>
         ${bar}
-        <p class="update-notice">${updateIcon('info')}<span>下载完成后会用内置公钥校验签名，校验不通过不会安装。</span></p>
+        <p class="update-notice">${updateIcon('info')}<span>下载完成后校验签名，不通过不会安装。</span></p>
       </div>`;
     }
     case 'verifying':
-      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在校验更新包…</strong><small>比对内置 minisign 公钥签名与版本号，校验不通过不会安装</small></div></div></div>`;
+      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在校验更新包…</strong><small>minisign 验签与版本核对</small></div></div></div>`;
     case 'installing':
-      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>签名校验通过，正在安装 ${updateEsc(version)}…</strong><small>安装完成后应用会自动重启，请勿手动关闭；重启后若开启主密码保护需重新解锁</small></div></div></div>`;
+      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>签名校验通过，正在安装 ${updateEsc(version)}…</strong><small>安装完成后自动重启，请勿手动关闭</small></div></div></div>`;
     case 'restarting':
-      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>安装完成，正在重启应用…</strong><small>稍候将打开新版本</small></div></div></div>`;
+      return `<div class="update-card"><div class="update-state" role="status"><span class="update-spinner" aria-hidden="true"></span><div><strong>安装完成，正在重启应用…</strong></div></div></div>`;
     case 'upToDate':
       return `<div class="update-card">
-        <div class="update-state"><span aria-hidden="true">${updateIcon('check')}</span><div><strong>当前已是最新版本 ${updateEsc(current)}</strong><small>已与 GitHub Releases 上的正式版清单比对</small></div></div>
+        <div class="update-state"><span aria-hidden="true">${updateIcon('check')}</span><div><strong>当前已是最新版本 ${updateEsc(current)}</strong></div></div>
         <div class="update-actions">${updateCheckButton('重新检查', 'secondary')}</div>
       </div>`;
     case 'error': {
@@ -104,7 +105,7 @@ function updateBody(s) {
     }
     default:
       return `<div class="update-card">
-        <div class="update-line"><strong>当前版本 ${updateEsc(current)}</strong><span class="update-hint">仅手动检查时联网 · 不后台自动检查</span></div>
+        <div class="update-line"><strong>当前版本 ${updateEsc(current)}</strong><span class="update-hint">仅手动联网检查</span></div>
         <div class="update-actions">${updateCheckButton('检查更新', 'primary')}</div>
       </div>`;
   }
@@ -122,11 +123,11 @@ function updateInner() {
     : `<div class="update-card"><div class="update-state"><span class="update-spinner" aria-hidden="true"></span><div><strong>正在读取版本信息…</strong></div></div></div>`;
   return `<div class="settings-head">
       <span class="settings-icon update-icon">${updateIcon('refresh')}</span>
-      <div><h3>关于与更新</h3><p>检查新版本，确认后安装并自动重启</p></div>
+      <div><div class="settings-title-row"><h3>关于与更新</h3>${updateHelp('检查 GitHub Releases 上的正式版；确认后下载、校验签名、安装并重启。仅手动操作时联网。')}</div></div>
       <span class="settings-badge ${badgeClass}">${updateEsc(badgeText)}</span>
     </div>
     ${body}
-    <p class="settings-footnote update-foot">${updateIcon('shield')}<span>更新包使用 minisign 签名，只有通过内置公钥校验的安装包才会被安装</span></p>`;
+    <p class="settings-footnote update-foot">${updateIcon('shield')}<span>minisign 签名校验通过后才会安装</span></p>`;
 }
 
 /** 设置对话框渲染时调用：返回「关于与更新」分区；移动端或已确认不支持时返回空串。 */

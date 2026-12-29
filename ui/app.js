@@ -16,6 +16,20 @@ const esc = (text) => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 const messageOf = e => typeof e === 'string' ? e : (e?.message || '操作未完成，请重试');
 const chars = s => Array.from(s).length;
 const fmtDate = (time) => Number.isFinite(Number(time)) ? new Intl.DateTimeFormat('zh-CN', {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(Number(time))).replaceAll('/', '-') : '—';
+const fmtWhen = (time) => {
+  const ms = Number(time);
+  if (!Number.isFinite(ms)) return '—';
+  const d = new Date(ms), now = new Date();
+  if (!Number.isFinite(d.getTime())) return '—';
+  const pad = n => String(n).padStart(2, '0');
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return `今天 ${hm}`;
+  if (diff === 1) return `昨天 ${hm}`;
+  if (d.getFullYear() === now.getFullYear()) return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
 const hostOf = text => {
   try {
     const q = /^[a-z][a-z\d+.-]*:/i.test(text) ? text : `https://${text}`;
@@ -46,8 +60,9 @@ const button = (label, {action, kind = 'secondary', icon: glyph, title = label, 
   `<button type="${type}" class="btn ${kind} ${extra}" ${action ? `data-action="${action}"` : ''} title="${esc(title)}" ${disabled ? 'disabled' : ''}>${glyph ? icon(glyph) : ''}<span>${esc(label)}</span></button>`;
 const iconButton = (glyph, label, action, extra = '') =>
   `<button type="button" class="icon-btn ${extra}" data-action="${action}" title="${esc(label)}" aria-label="${esc(label)}">${icon(glyph)}</button>`;
+const helpTip = (text, label = '说明') => `<button type="button" class="help-tip" data-help="${esc(text)}" aria-label="${esc(label)}">?</button>`;
 const banner = (message, kind = 'error') => `<div class="${kind === 'error' ? 'error-banner' : `info-banner ${kind}`}" role="${kind === 'error' ? 'alert' : 'status'}">${icon(kind === 'error' ? 'alert' : 'info')}<span>${esc(message)}</span></div>`;
-const brand = (light = false) => `<span class="brand ${light ? 'brand-light' : 'brand-symbol'}"><span class="brand-mark">${icon('lock')}</span><span>牢坚果</span></span>`;
+const brand = (light = false) => `<span class="brand ${light ? 'brand-light' : 'brand-symbol'}"><span class="brand-mark">${icon('nut')}</span><span>牢坚果</span></span>`;
 const passwords = options => {
   const toggle = options.toggle === false ? '' : `<button type="button" class="icon-btn" data-action="toggle-pass" aria-label="显示密码" aria-pressed="false" title="显示密码">${icon('eye')}</button>`;
   return `<div class="input-wrap ${options.prefix ? 'has-prefix' : ''} ${options.toggle === false ? 'plain-input' : ''}">${options.prefix ? `<span class="leading-icon">${icon(options.prefix)}</span>` : ''}<input type="${options.type || 'password'}" id="${options.id}" name="${options.name || options.id}" ${options.value != null && options.value !== '' ? `value="${esc(options.value)}"` : ''} autocomplete="${options.autocomplete || 'off'}" spellcheck="false" autocapitalize="off" placeholder="${esc(options.placeholder || '')}" aria-label="${esc(options.label || options.placeholder || '')}" ${options.minlength ? `minlength="${options.minlength}"` : ''} ${options.maxlength ? `maxlength="${options.maxlength}"` : ''} ${options.disabled ? 'disabled' : ''} ${options.extra || ''} />${toggle}</div>`;
@@ -214,7 +229,12 @@ async function startup() {
   try {
     await getStatus();
     if (state.initialized && !state.passwordProtected && !state.unlocked) { await autoUnlock('startup'); return; }
-    if (state.view === 'vault') { render(); afterVaultReady(); return; }
+    if (state.view === 'vault') {
+      // Reloading the webview while the backend vault is already unlocked must
+      // still repopulate the account list before rendering the shell.
+      try { state.entries = await cli('sync_entries'); } catch (e) { state.detailError = messageOf(e); }
+      enterVaultData(); render(); afterVaultReady(); return;
+    }
   } catch (e) { state.view = 'fatal'; state.initialized = false; state.detailError = messageOf(e); }
   render();
 }
@@ -395,43 +415,40 @@ function authPage() {
   const isCreate = state.view === 'create';
   const pathButton = (label) => `${state.path ? `<button type="button" class="path-button" data-action="choose-path" ${state.busy ? 'disabled' : ''} title="${esc(state.path)}">${icon('folder')}<span>${label}</span><span class="path">${esc(state.path)}</span></button>` : ''}`;
   const left = isCreate
-    ? `<div class="hero"><p class="eyebrow">YOUR PRIVATE NEST</p><h1>把密码、任务和笔记，<br/>收进<span class="hero-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><em>自己的巢。</em></h1><p>离线加密的个人工作台，打开即用。</p></div>`
-    : `<div class="hero"><p class="eyebrow">WELCOME BACK</p><h1>钥匙只有一把，<br/>回来只需<span class="hero-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><em>一个主密码。</em></h1><p>一个主密码，打开全部账户、任务与笔记。</p></div>`;
+    ? `<div class="hero"><h1>把密码、任务和笔记，<br/>收进<span class="hero-em">自己的巢。</span></h1></div>`
+    : `<div class="hero"><h1>钥匙只有一把，<br/>回来只需<span class="hero-em">一个主密码。</span></h1></div>`;
   const right = isCreate
-    ? `<div class="auth-top"><div class="step-label" aria-hidden="true"><i class="current"></i><span>新建保险库</span></div><span class="status-tag">${icon('lock')}本机离线</span></div>
-      <h2>创建你的保险库</h2>
-      <p class="intro">无需设密，点一下就开始。</p>
+    ? `<div class="auth-top"><div class="step-label"><i class="current"></i><span>新建保险库</span></div><span class="status-tag">${icon('lock')}本机离线</span></div>
+      <div class="auth-title-row"><h2>创建你的保险库</h2>${helpTip('无需设置密码，创建后自动进入。共用电脑可在「设置 → 访问保护」中开启主密码。')}</div>
       <form class="auth-form" id="auth-form" novalidate autocomplete="off">
-        <div class="create-points create-pills" aria-label="默认特性">
-          <div class="create-point" title="打开应用直接进入，无需密码"><span class="create-point-icon">${icon('unlock')}</span><strong>无需密码</strong></div>
-          <div class="create-point" title="AES-256-GCM 加密保存在本机"><span class="create-point-icon">${icon('shield')}</span><strong>本机加密</strong></div>
-          <div class="create-point" title="在设置中主动开启，只需设置一个主密码"><span class="create-point-icon">${icon('key')}</span><strong>可加主密码</strong></div>
+        <div class="create-points" aria-label="默认特性">
+          <div class="create-point"><span class="create-point-icon">${icon('unlock')}</span><strong>无需密码</strong></div>
+          <div class="create-point"><span class="create-point-icon">${icon('shield')}</span><strong>本机加密</strong></div>
+          <div class="create-point"><span class="create-point-icon">${icon('key')}</span><strong>可加主密码</strong></div>
         </div>
         <div id="auth-error" role="alert" ${!state.authError ? 'hidden' : ''}>${state.authError ? banner(state.authError) : ''}</div>
         ${button(state.busy ? '正在创建…' : '创建并开始使用', {type:'submit',kind:'primary',icon:'next',extra:'full auth-actions',disabled:state.busy})}
       </form>
-      ${pathButton('保存位置')}
-      <div class="auth-tip">${icon('info')}<span>本机凭证自动解锁 · 共用电脑可在设置加主密码</span></div>`
-    : `<div class="auth-top"><div class="step-label" aria-hidden="true"><i></i><i class="current"></i><span>解锁保险库</span></div><span class="status-tag">${icon('lock')}本机离线</span></div>
-      <h2>欢迎回来</h2>
+      ${pathButton('保存位置')}`
+    : `<div class="auth-top"><div class="step-label"><i></i><i class="current"></i><span>解锁保险库</span></div><span class="status-tag">${icon('lock')}本机离线</span></div>
+      <div class="auth-title-row"><h2>欢迎回来</h2>${helpTip('一个主密码解锁全部内容；明文仅在解锁期间驻留内存，忘记主密码无法找回。')}</div>
       <form class="auth-form" id="auth-form" novalidate autocomplete="off">
         <div class="field"><label for="unlock-password">主密码</label>${passwords({id:'unlock-password',placeholder:'输入主密码',autocomplete:'off',label:'主密码',extra:'autofocus'})}</div>
         ${state.hints.masterHint ? `<div class="auth-hint-control"><button type="button" class="link auth-hint-toggle" id="unlock-hint-toggle" data-action="toggle-unlock-hint" aria-expanded="${state.unlockHintRevealed}" aria-controls="unlock-hint-slot">${icon(state.unlockHintRevealed ? 'eye-off' : 'key')}<span>${state.unlockHintRevealed ? '隐藏密码提示' : '查看主密码提示'}</span></button><div id="unlock-hint-slot">${state.unlockHintRevealed ? hintPanelHtml(state.hints.masterHint) : ''}</div></div>` : ''}
         <div id="auth-error" role="alert" ${!state.authError ? 'hidden' : ''}>${state.authError ? banner(state.authError) : ''}</div>
         ${button(state.busy ? '正在解锁…' : '解锁保险库', {type:'submit',kind:'primary',icon:'unlock',extra:'full auth-actions',disabled:state.busy})}
       </form>
-      ${state.recoveryPending ? `<div class="banner-standalone">${banner('检测到上次写入尚未完成。先恢复上一版备份，或选择其他保险库文件。','warn')}</div>
-        <div class="row gap-8"><button type="button" class="btn secondary sm" data-action="recover-vault">${icon('refresh')}恢复上一版</button><button type="button" class="btn ghost sm" data-action="choose-path">${icon('folder')}选择其他文件</button></div>` : pathButton('数据文件')}
-      <div class="auth-tip">${icon('key')}<span>一个主密码解锁全部 · 忘记无法找回</span></div>`;
+      ${state.recoveryPending ? `<div class="banner-standalone">${banner('上次写入尚未完成。恢复上一版，或选择其他保险库文件。','warn')}</div>
+        <div class="row gap-8"><button type="button" class="btn secondary sm" data-action="recover-vault">${icon('refresh')}恢复上一版</button><button type="button" class="btn ghost sm" data-action="choose-path">${icon('folder')}选择其他文件</button></div>` : pathButton('数据文件')}`;
   return `<main class="auth-frame ${isCreate ? 'auth-create' : 'auth-unlock'}">
-    <section class="auth-brand">
-      <div>${brand(true)}${left}</div>
-      <div class="brand-foot"><div class="secure-line">${icon('shield')}<span>本机离线 · 自主掌控</span></div><span class="confidential">LAOJIANGUO / PERSONAL SECURITY</span></div>
+    <section class="auth-brand" aria-label="牢坚果">
+      <div class="auth-brand-top">${brand(true)}${left}</div>
+      <div class="brand-foot"><div class="secure-line">${icon('shield')}<span>本机离线 · 自主掌控</span></div></div>
     </section>
     <section class="auth-panel"><div class="auth-inner">
+      <div class="auth-mobile-brand">${brand(false)}</div>
       ${right}
-      <div class="auth-security">${icon('shield')}<span>${isCreate ? 'AES-256-GCM 本机加密 · 可选 Argon2id 主密码' : '明文仅在解锁期间驻留内存'}</span></div>
-      <div class="auth-foot"><span>${icon('shield')}本机加密</span><span class="dot"></span><span>不连接云端</span><span class="dot"></span><span>牢坚果 ${esc(state.version)}</span></div>
+      <div class="auth-foot"><span>${icon('shield')}AES-256-GCM</span><span class="dot"></span><span>不连接云端</span><span class="dot"></span><span>牢坚果 ${esc(state.version)}</span></div>
     </div></section>
   </main>`;
 }
@@ -453,21 +470,20 @@ function toggleUnlockHint() {
 function renderTokenLost() {
   return `<main class="auth-frame token-lost"><section class="token-lost-card" role="alert">
     <span class="token-lost-art">${icon('lock')}</span>
-    <p class="eyebrow">LOCAL DEVICE TOKEN</p>
     <h1>无法自动打开保险库</h1>
     <p class="token-lost-detail">${esc(state.detailError || '本机随机凭证缺失或已失效。')}</p>
-    <p>本机凭证缺失或已失效，而这个保险库<strong>没有开启主密码保护</strong>。可恢复本机设置后重试，或选择其他保险库文件。</p>
+    <p>这个保险库没有开启主密码保护。可恢复本机设置后重试，或选择其他保险库文件。</p>
     <div class="token-lost-actions">
       ${button('重试', {action:'retry-start', icon:'refresh', kind:'primary'})}
       ${button('选择其他保险库文件', {action:'choose-path', icon:'folder', kind:'secondary'})}
     </div>
-    <p class="token-lost-tip">${icon('info')}<span>建议开启一个主密码：之后只要记得它，就能打开保险库。</span></p>
+    <p class="token-lost-tip">${icon('info')}<span>建议开启主密码保护。</span></p>
   </section></main>`;
 }
 
-// ---------- shell ----------
 function navButton(text, glyph, action, extra = '', count = null) {
-  return `<button type="button" class="nav-item ${extra}" data-action="${action}" title="${esc(text)}">${icon(glyph)}<span class="nav-label">${esc(text)}</span>${count === null ? '' : `<span class="nav-count" aria-label="${count} 项">${count}</span>`}</button>`;
+  const current = extra.split(/\s+/).includes('current') ? ' aria-current="page"' : '';
+  return `<button type="button" class="nav-item ${extra}" data-action="${action}" title="${esc(text)}"${current}>${icon(glyph)}<span class="nav-label">${esc(text)}</span>${count === null ? '' : `<span class="nav-count" aria-label="${count} 项">${count}</span>`}</button>`;
 }
 function sideGuide() {
   if (state.passwordProtected) {
@@ -481,14 +497,14 @@ function shell(inner = '', single = false) {
       <div class="side-top">
         <div class="side-topline">${brand(true)}<button type="button" class="side-toggle" data-action="toggle-sidebar" title="${state.sidebarCollapsed ? '展开侧栏' : '收起侧栏'}" aria-label="${state.sidebarCollapsed ? '展开侧栏' : '收起侧栏'}" aria-expanded="${!state.sidebarCollapsed}">${icon('chevron')}</button></div>
         <nav class="side-nav" aria-label="保险库导航">
-          <div class="side-lab">WORKSPACE</div>
+          <div class="side-lab">工作台</div>
           ${navButton('账户管理', 'user', 'focus-list', 'current nav-accounts', state.view === 'vault' ? state.entries.length : null)}
           ${navButton('任务管理', 'task', 'open-work-tasks')}
           ${navButton('笔记管理', 'notes', 'open-work-notes')}
         </nav>
         ${sideGuide()}
       </div>
-      <nav class="side-bottom" aria-label="安全及设置">
+      <nav class="side-bottom" aria-label="工具与设置">
         ${navButton('生成密码', 'wand', 'open-generator')}
         ${navButton('设备同步', 'globe', 'open-sync', 'nav-sync', null)}
         ${navButton('设置', 'settings', 'open-access')}
@@ -509,31 +525,29 @@ function listCard(entry) {
   const host = hostOf(entry.url);
   return `<button type="button" data-action="select-entry" data-id="${esc(entry.id)}" class="card ${entry.id === state.selectedId && !state.editingId ? 'selected' : ''}" aria-pressed="${entry.id === state.selectedId && !state.editingId}" title="${esc(entry.account)}">
     ${avatar(entry.account)}
-    <span class="card-body"><span class="card-name">${esc(entry.account)}</span><span class="card-host">${esc(host || '未填写网址')}</span><span class="card-date">更新于 ${fmtDate(entry.updatedAt)}</span></span>
+    <span class="card-body"><span class="card-name">${esc(entry.account)}</span><span class="card-host">${esc(host || '未填写网址')}</span><span class="card-date">更新于 ${fmtWhen(entry.updatedAt)}</span></span>
   </button>`;
 }
 function listPane(entries) {
   const query = state.search.trim();
   return `<section class="list-pane" aria-label="账户管理">
     <div class="list-top">
-      <div class="list-title"><div class="list-heading"><h1>账户管理</h1><span class="list-count">${state.entries.length ? `${state.entries.length} 个账户` : '从这里开始'}</span></div>${button('新建账户',{action:'new-entry',icon:'plus',kind:'primary sm',extra:'list-new'})}</div>
-      <div class="searchbox">${icon('search')}<input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="搜索账户或网站" aria-label="搜索账户或网站" maxlength="256" value="${esc(state.search)}" />${state.search ? `<button type="button" class="icon-btn clear-search" data-action="clear-search" aria-label="清空搜索" title="清空搜索">${icon('close')}</button>` : ''}</div>
+      <div class="list-title"><div class="list-heading"><h1>账户管理</h1><span class="list-count">${state.entries.length ? `${state.entries.length} 个账户` : '从这里开始'}</span></div>${button('新建账户',{action:'new-entry',icon:'plus',kind:'primary sm',extra:'list-new',title:'新建账户（Ctrl+N）'})}</div>
+      <div class="searchbox">${icon('search')}<input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="搜索账户或网站" aria-label="搜索账户或网站" aria-keyshortcuts="Control+K" maxlength="256" value="${esc(state.search)}" />${state.search ? `<button type="button" class="icon-btn clear-search" data-action="clear-search" aria-label="清空搜索" title="清空搜索">${icon('close')}</button>` : '<kbd class="search-kbd" aria-hidden="true">Ctrl K</kbd>'}</div>
     </div>
     <div class="list-scroll">
       ${entries.length ? `<div class="list-meta"><span>${query ? '搜索结果' : '已加密保存'}</span><span>${query ? `${entries.length} 项匹配` : '按创建顺序'}</span></div>${entries.map(listCard).join('')}` :
         `<div class="list-empty"><span class="empty-symbol">${icon(query ? 'search' : 'key')}</span><h3>${query ? '没有找到匹配的账户' : '还没有账户记录'}</h3><p>${query ? '换个关键词试试。' : '添加第一个账户，把登录信息收好。'}</p>${query ? button('清空搜索',{action:'clear-search',icon:'close',kind:'secondary sm'}) : button('新建账户',{action:'new-entry',icon:'plus',kind:'primary sm'})}</div>`}
     </div>
-    <div class="list-bottom">${icon('lock')}<span>AES-256 加密存储</span><span>仅本机可见</span></div>
+    <div class="list-bottom">${icon('lock')}<span>AES-256 加密存储</span></div>
   </section>`;
 }
 function detailEmpty() {
   const any = state.entries.length > 0;
   return `<div class="detail-empty">
-    <div class="welcome-art"><span class="halo"></span><div class="main-art">${icon('lock')}</div><span class="art-chip key">${icon('key')}</span><span class="art-chip link">${icon('globe')}</span></div>
-    <div class="welcome-copy"><p class="eyebrow">${any ? 'PICK UP WHERE YOU LEFT OFF' : 'ONE LOCK, ALL YOUR ACCOUNTS'}</p><h2>${any ? '选一个账户，查看或编辑' : '你的密码，各得其所。'}</h2></div>
-    <p>${any ? '查看已保存的密码、网址与备注。' : '把散落各处的登录信息，收在一处。'}</p>
+    <div class="welcome-art" aria-hidden="true"><span class="halo"></span><div class="main-art">${icon('lock')}</div><span class="art-chip key">${icon('key')}</span><span class="art-chip link">${icon('globe')}</span></div>
+    <div class="welcome-copy"><h2>${any ? '选择一个账户' : '还没有账户'}</h2></div>
     ${!any ? button('新建账户', {action:'new-entry',icon:'plus',kind:'primary',extra:'welcome-button'}) : ''}
-    <div class="welcome-features"><span>${icon('check')}安全随机生成</span><span>${icon('check')}固定规律组合</span><span>${icon('check')}本机加密保存</span></div>
   </div>`;
 }
 function detailMessage() {
@@ -542,15 +556,17 @@ function detailMessage() {
   if (state.detailError) { el.className='detail-message'; el.innerHTML=`${icon('alert')}<span>${esc(state.detailError)}</span>`; return; }
   const dirty = isDirty();
   el.className = `detail-message ${dirty ? 'dirty' : ''}`;
-  el.innerHTML = dirty ? `${icon('edit')}<span>有未保存的修改</span>` : state.savedKey ? `${icon('check')}<span>已加密保存</span>` : '';
+  const editing = Boolean(state.editingId);
+  el.innerHTML = dirty ? `${icon('edit')}<span>有未保存的修改</span>` : (!editing && state.savedKey) ? `${icon('check')}<span>已加密保存</span>` : '';
 }
 function renderDetailState() {
   const el = $('#detail-state');
   if (!el) return;
   const edit = state.editingId === (selected()?.id || 'new');
   const dirty = isDirty();
+  const fresh = state.editingId === 'new';
   el.className = `detail-save-state ${dirty ? 'dirty' : ''}`;
-  el.innerHTML = state.saving ? `${icon('refresh','spin')}<span class="state-label">正在加密保存…</span>` : dirty ? '<span class="unsaved-dot"></span><span class="state-label">修改尚未保存</span>' : `${icon('shield')}<span class="state-label">${edit ? '新记录尚未保存' : '保险库已解锁'}</span>`;
+  el.innerHTML = state.saving ? `${icon('refresh','spin')}<span class="state-label">正在加密保存…</span>` : dirty ? '<span class="unsaved-dot"></span><span class="state-label">修改尚未保存</span>' : edit ? (fresh ? `${icon('edit')}<span class="state-label">填写后保存</span>` : `${icon('shield')}<span class="state-label">已加密保存</span>`) : `${icon('shield')}<span class="state-label">保险库已解锁</span>`;
   const save = $('#detail-pane [data-action="save-entry"]');
   if (save) save.disabled = state.saving || !dirty;
   if (!state.detailError) {
@@ -568,50 +584,50 @@ function renderDetail() {
   renderDetailState();
 }
 function viewPane(entry) {
+  const external = entry.url && maybeLink(entry.url) !== esc(entry.url);
   return `<article class="detail-content">
-    <div class="record-head">${avatar(entry.account,'xl')}<div class="record-heading"><h2 class="record-title not-account" title="${esc(entry.account)}">${esc(entry.account)}</h2><p class="record-subtitle">${esc(hostOf(entry.url) || '未填写登录网址')}</p></div>
+    <div class="record-head">${avatar(entry.account,'xl')}<div class="record-heading"><div class="record-title-row"><h2 class="record-title not-account" title="${esc(entry.account)}">${esc(entry.account)}</h2><button type="button" class="icon-btn record-copy" data-action="copy-account" title="复制账户" aria-label="复制账户">${icon('copy')}</button></div><p class="record-subtitle">${esc(hostOf(entry.url) || '未填写登录网址')}</p></div>
       <div class="record-menu">${button('编辑', {action:'edit-entry',icon:'edit',kind:'secondary sm',title:'编辑账户、密码、提示、网址和备注'})}${button('删除', {action:'delete-entry',icon:'trash',kind:'danger-outline sm'})}</div>
     </div>
     ${state.detailError ? `<div class="banner-standalone">${banner(state.detailError)}</div>` : ''}
     <section class="secret-card ${state.passwordVisible ? '' : 'hide-secret'}" aria-label="账户密码">
       <div class="secret-card-label">${icon('key')}<span>密码</span>${state.passwordVisible ? '<span class="mask-badge">已显示</span>' : '<span class="mask-badge">默认遮挡</span>'}</div>
       <div class="secret-value-area"><div class="secret-value ${state.passwordVisible ? '' : 'masked'}" id="saved-password" ${state.passwordVisible ? 'role="text"' : 'aria-label="密码已遮挡"'}>${state.passwordVisible ? esc(entry.password) : '•'.repeat(12)}</div>
-        <div class="secret-actions">${state.passwordVisible ? button('复制', {action:'copy-entry-password',icon:'copy',kind:'sm'}) + button('隐藏', {action:'reveal-password',icon:'eye-off',kind:'sm'}) : button('查看密码', {action:'reveal-password',icon:'eye',kind:'sm eye-now',extra:'reveal-now'})}</div>
+        <div class="secret-actions">${button('复制', {action:'copy-entry-password',icon:'copy',kind: state.passwordVisible ? 'sm' : 'primary sm',extra:'copy-now',title:state.passwordVisible ? '复制密码' : '复制密码（保持遮挡）'})}${state.passwordVisible ? button('隐藏', {action:'reveal-password',icon:'eye-off',kind:'sm'}) : button('查看', {action:'reveal-password',icon:'eye',kind:'sm',title:'查看密码',extra:'reveal-now'})}</div>
       </div>
     </section>
-    <div class="secret-below"><span class="masked-tip">${icon(state.passwordVisible ? 'eye' : 'lock')}<span>${state.passwordVisible ? '已显示 · 用完请隐藏' : '默认遮挡 · 按需查看'}</span></span><button type="button" class="gen-link" data-action="generate-for-edit">${icon('wand')}<span class="long-label">重新生成密码</span><span class="short-label">重设密码</span></button></div>
-    <div class="fields-grid" style="margin-top:24px">
-      <div class="record-panel"><div class="panel-heading"><div><div class="panel-label">${icon('globe')}<span>登录网址</span></div></div></div>
-        <p class="dialog-body-text">${entry.url ? maybeLink(entry.url) : '<span class="muted">暂未填写网址</span>'}</p>
+    <div class="secret-below"><button type="button" class="gen-link" data-action="generate-for-edit">${icon('wand')}<span class="long-label">重新生成密码</span><span class="short-label">重设密码</span></button></div>
+    <section class="record-panel account-info" aria-label="账户信息">
+      <div class="info-row">
+        <div class="info-label">${icon('globe')}<span>登录网址</span></div>
+        <div class="info-value info-url">${entry.url ? `<span class="info-url-text">${external ? maybeLink(entry.url) : esc(entry.url)}</span><span class="info-actions">${external ? `<button type="button" class="icon-btn" data-action="open-site" data-href="${esc(entry.url)}" title="在浏览器中打开" aria-label="在浏览器中打开">${icon('external')}</button>` : ''}<button type="button" class="icon-btn" data-action="copy-url" title="复制网址" aria-label="复制网址">${icon('copy')}</button></span>` : '<span class="info-empty">未填写</span>'}</div>
       </div>
-      <div class="record-panel"><div class="panel-heading"><div><div class="panel-label">${icon('shield')}<span>保护状态</span></div></div></div>
-        <div class="row gap-8"><span class="info-banner" style="padding:4px 8px">${icon('check')}已加密保存</span><span class="small muted">${state.passwordProtected ? '主密码保护中' : '默认免密'}</span></div>
+      <div class="info-row account-hint-panel">
+        <div class="info-label">${icon('key')}<span>密码提示</span>${helpTip('提示加密保存，仅在解锁后可见。')}</div>
+        <div class="info-value">${entry.hint ? esc(entry.hint) : '<span class="info-empty">暂未填写</span>'}</div>
       </div>
-      <div class="record-panel span-two account-hint-panel" style="grid-column:1 / -1"><div class="panel-heading" style="margin-bottom:8px"><div><div class="panel-label">${icon('key')}<span>密码提示</span></div></div><span class="small muted">加密保存 · 仅解锁可见</span></div>
-        <p class="dialog-body-text ${entry.hint ? '' : 'muted'}">${entry.hint ? esc(entry.hint) : '暂未填写提示。'}</p>
+      <div class="info-row">
+        <div class="info-label">${icon('notes')}<span>备注</span></div>
+        <div class="info-value notes-text">${entry.notes ? entry.notes.split(/\n/).map(maybeLink).join('<br/>') : '<span class="info-empty">暂未填写</span>'}</div>
       </div>
-      <div class="record-panel span-two" style="grid-column:1 / -1"><div class="panel-heading" style="margin-bottom:8px"><div><div class="panel-label">${icon('notes')}<span>备注</span></div></div></div>
-        <p class="dialog-body-text notes-text">${entry.notes ? entry.notes.split(/\n/).map(maybeLink).join('<br/>') : '<span class="muted">暂未填写备注。</span>'}</p>
-      </div>
-    </div>
+    </section>
     <div class="detail-footer"><span class="timestamp">创建于 ${fmtDate(entry.createdAt)}<br/>最近更新于 ${fmtDate(entry.updatedAt)}</span><div id="detail-message" class="detail-message"></div></div>
   </article>`;
 }
 function editPane() {
   const draft = state.draft, fresh = state.editingId === 'new';
   return `<form class="detail-content" id="entry-form" novalidate autocomplete="off">
-    <div class="record-head">${avatar(draft.account || '账户','xl')}<div class="record-heading"><h2 class="record-title not-account">${fresh ? '新建账户' : '编辑账户'}</h2><p class="record-subtitle">${fresh ? '填写登录信息' : '修改后保存即可'}</p></div></div>
+    <div class="record-head">${avatar(draft.account || '账户','xl')}<div class="record-heading"><h2 class="record-title not-account">${fresh ? '新建账户' : '编辑账户'}</h2></div></div>
     <div id="detail-error" ${!state.detailError ? 'hidden' : ''}>${state.detailError ? banner(state.detailError) : ''}</div>
-    <div class="record-panel">
+    <div class="record-panel entry-panel">
       <div class="fields-grid">
-        <div class="field span-two"><label for="edit-account">账户 <span class="required">必填</span></label>${passwords({id:'edit-account',type:'text',value:draft.account,placeholder:'例如 name@example.com 或用户名',autocomplete:'off',maxlength:256,prefix:'user',disabled:state.saving,toggle:false})}</div>
-        <div class="field span-two"><label for="edit-password">密码 <span class="required">必填</span></label>
-          <div class="row gap-8" style="align-items:stretch">${passwords({id:'edit-password',type:state.passwordVisible ? 'text' : 'password',value:draft.password,placeholder:'输入或生成一个密码',autocomplete:'new-password',maxlength:128,prefix:'key',disabled:state.saving})}${button('生成密码',{action:'generate-for-edit',icon:'wand',kind:'soft sm'})}${button('随机生成',{action:'quick-random',icon:'dice',kind:'secondary sm',title:'立即生成 20 位随机强密码并填入'})}</div>
-          <span class="hint">默认遮挡；生成后需保存修改。</span>
+        <div class="field span-two"><label for="edit-account">账户 <span class="required">必填</span></label>${passwords({id:'edit-account',type:'text',value:draft.account,placeholder:'name@example.com 或用户名',autocomplete:'off',maxlength:256,prefix:'user',disabled:state.saving,toggle:false})}</div>
+        <div class="field span-two"><div class="field-head"><label for="edit-password">密码 <span class="required">必填</span></label><div class="field-tools">${button('规律生成',{action:'generate-for-edit',icon:'wand',kind:'soft sm'})}${button('随机生成',{action:'quick-random',icon:'dice',kind:'secondary sm',title:'立即生成 20 位随机强密码并填入'})}</div></div>
+          ${passwords({id:'edit-password',type:state.passwordVisible ? 'text' : 'password',value:draft.password,placeholder:'输入或生成密码',autocomplete:'new-password',maxlength:128,prefix:'key',disabled:state.saving})}
         </div>
         <div class="field"><label for="edit-url">网址 <span class="hint">选填</span></label>${passwords({id:'edit-url',type:'text',value:draft.url,placeholder:'https://example.com',prefix:'globe',autocomplete:'url',maxlength:2048,disabled:state.saving,toggle:false})}</div>
-        <div class="field"><label for="edit-hint">账户密码提示 <span class="hint">选填 · 加密同步</span></label><input id="edit-hint" type="text" value="${esc(draft.hint || '')}" maxlength="80" autocomplete="off" spellcheck="false" placeholder="例如：网站首字母 + 纪念日" ${state.saving ? 'disabled' : ''} /><span class="hint">仅详情可见 · 加密保存</span></div>
-        <div class="field span-two"><label for="edit-notes">备注 <span class="hint">选填</span></label><textarea id="edit-notes" rows="3" maxlength="10000" placeholder="例如：恢复邮箱、账号用途、到期提醒…" ${state.saving ? 'disabled' : ''}>${esc(draft.notes)}</textarea></div>
+        <div class="field"><label for="edit-hint">账户密码提示 <span class="hint">选填 · 加密同步</span></label><input id="edit-hint" type="text" value="${esc(draft.hint || '')}" maxlength="80" autocomplete="off" spellcheck="false" placeholder="网站首字母 + 纪念日" ${state.saving ? 'disabled' : ''} /></div>
+        <div class="field span-two"><label for="edit-notes">备注 <span class="hint">选填</span></label><textarea id="edit-notes" rows="4" maxlength="10000" placeholder="恢复邮箱、账号用途、到期提醒…" ${state.saving ? 'disabled' : ''}>${esc(draft.notes)}</textarea></div>
       </div>
     </div>
     <div class="detail-footer"><div id="detail-message" class="detail-message"></div>
@@ -625,8 +641,8 @@ function renderVault() {
   renderDetail();
 }
 function renderError() {
-  if (state.view === 'loading') return `<div class="loading"><span class="lock-orbit">${icon('lock')}</span><p>正在准备你的保险库…</p></div>`;
-  if (state.view === 'fatal') return `<div class="loading">${banner(state.detailError)}${button('重试',{action:'retry-start',icon:'refresh',kind:'secondary',disabled:state.busy})}</div>`;
+  if (state.view === 'loading') return `<div class="loading"><span class="lock-orbit">${icon('nut')}</span><p>正在准备你的保险库…</p></div>`;
+  if (state.view === 'fatal') return `<div class="loading"><div class="fatal-panel">${banner(state.detailError)}${button('重试',{action:'retry-start',icon:'refresh',kind:'secondary',disabled:state.busy})}</div></div>`;
   if (state.view === 'token-lost') return renderTokenLost();
   return authPage();
 }
@@ -645,11 +661,11 @@ function render() {
 }
 
 // ---------- dialogs ----------
-function modalHead(glyph, title, eyebrow, kind = '') {
-  return `<div class="dialog-head"><span class="dialog-head-icon">${glyph && glyph.length <= 12 && /^[a-z-]+$/.test(glyph) ? icon(glyph) : glyph}</span><span class="dialog-heading">${eyebrow ? `<p class="eyebrow">${eyebrow}</p>` : ''}<h2 id="dialog-title">${title}</h2></span><button type="button" class="icon-btn" data-action="close-dialog" aria-label="关闭对话框">${icon('close')}</button></div>`;
+function modalHead(glyph, title) {
+  return `<div class="dialog-head"><span class="dialog-head-icon">${glyph && glyph.length <= 12 && /^[a-z-]+$/.test(glyph) ? icon(glyph) : glyph}</span><span class="dialog-heading"><h2 id="dialog-title">${title}</h2></span><button type="button" class="icon-btn" data-action="close-dialog" aria-label="关闭对话框">${icon('close')}</button></div>`;
 }
 function defaultPageOptions() {
-  return Object.entries(PAGE_META).map(([key, meta]) => `<button type="button" class="page-choice ${state.defaultPage === key ? 'active' : ''}" data-action="set-default-page" data-page="${key}" aria-pressed="${state.defaultPage === key}"><span class="page-choice-icon">${icon(meta.glyph)}</span><span class="page-choice-body"><strong>${esc(meta.label)}</strong><small>${esc(meta.desc)}</small></span><span class="page-choice-check">${state.defaultPage === key ? icon('check') : ''}</span></button>`).join('');
+  return Object.entries(PAGE_META).map(([key, meta]) => `<button type="button" class="page-choice ${state.defaultPage === key ? 'active' : ''}" data-action="set-default-page" data-page="${key}" aria-pressed="${state.defaultPage === key}"><span class="page-choice-icon">${icon(meta.glyph)}</span><span class="page-choice-body"><strong>${esc(meta.label)}</strong></span><span class="page-choice-check">${state.defaultPage === key ? icon('check') : ''}</span></button>`).join('');
 }
 function widgetLayerOptions() {
   return Object.entries(WIDGET_LAYERS).map(([key, meta]) => `<button type="button" class="layer-choice ${state.widgetLayer === key ? 'active' : ''}" data-action="set-widget-layer" data-layer="${key}" aria-pressed="${state.widgetLayer === key}"><span class="layer-choice-icon layer-diagram ${key}" aria-hidden="true"><i class="ld-win"></i><i class="ld-card"></i></span><span class="layer-choice-body"><strong>${esc(meta.label)}</strong><small>${esc(meta.desc)}</small></span><span class="layer-choice-check">${state.widgetLayer === key ? icon('check') : ''}</span></button>`).join('');
@@ -657,18 +673,18 @@ function widgetLayerOptions() {
 function passwordDialogFields(type, d) {
   const v = d.vals || [];
   if (type === 'enable-password') return `
-    <div class="field"><label for="master-set">主密码 <span class="hint">至少 8 个字符</span></label>${passwords({id:'master-set',value:v[0],placeholder:'建议用三个以上随机词组成的短语',autocomplete:'new-password',maxlength:128,prefix:'key'})}</div>
+    <div class="field"><label for="master-set">主密码 <span class="hint">至少 8 个字符</span></label>${passwords({id:'master-set',value:v[0],placeholder:'输入主密码',autocomplete:'new-password',maxlength:128,prefix:'key'})}</div>
     <div class="field"><label for="master-set-confirm">再次输入主密码</label>${passwords({id:'master-set-confirm',value:v[1],placeholder:'与上面输入一致',autocomplete:'new-password',maxlength:128})}</div>
-    <div class="field"><label for="master-set-hint">密码提示 <span class="hint">选填 · 解锁前可见</span></label><input id="master-set-hint" type="text" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(v[2] || '')}" placeholder="帮助回忆的私人线索，不要写密码本身" /></div>`;
+    <div class="field"><label for="master-set-hint">密码提示 <span class="hint">选填 · 解锁前可见</span></label><input id="master-set-hint" type="text" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(v[2] || '')}" placeholder="不要写密码本身" /></div>`;
   if (type === 'change-master') return `
     <div class="field"><label for="master-current">当前主密码</label>${passwords({id:'master-current',value:v[0],placeholder:'验证当前主密码',autocomplete:'current-password',maxlength:128})}</div>
     <div class="field"><label for="master-next">新主密码</label>${passwords({id:'master-next',value:v[1],placeholder:'8–128 个字符',autocomplete:'new-password',maxlength:128,prefix:'key'})}</div>
     <div class="field"><label for="master-confirm">再次输入新主密码</label>${passwords({id:'master-confirm',value:v[2],placeholder:'与新主密码一致',autocomplete:'new-password',maxlength:128})}</div>`;
   if (type === 'disable-password') return `
-    <div class="field"><label for="disable-current">当前主密码 <span class="required">必填</span></label>${passwords({id:'disable-current',value:v[0],placeholder:'关闭前请验证当前主密码',autocomplete:'current-password',maxlength:128})}</div>`;
+    <div class="field"><label for="disable-current">当前主密码 <span class="required">必填</span></label>${passwords({id:'disable-current',value:v[0],placeholder:'输入当前主密码',autocomplete:'current-password',maxlength:128})}</div>`;
   if (type === 'hint') return `
-    <div class="field"><label for="hint-current">当前主密码 <span class="required">必填</span></label>${passwords({id:'hint-current',value:v[0],placeholder:'修改提示前请验证主密码',autocomplete:'current-password',maxlength:128})}</div>
-    <div class="field"><label for="hint-value">主密码提示 <span class="hint">选填 · 最多 80 字符，留空即清除</span></label><input id="hint-value" type="text" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(v[1] ?? state.hints.masterHint)}" placeholder="帮助回忆的私人线索，不要写密码本身" /></div>
+    <div class="field"><label for="hint-current">当前主密码 <span class="required">必填</span></label>${passwords({id:'hint-current',value:v[0],placeholder:'输入当前主密码',autocomplete:'current-password',maxlength:128})}</div>
+    <div class="field"><label for="hint-value">主密码提示 <span class="hint">选填 · 留空即清除</span></label><input id="hint-value" type="text" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(v[1] ?? state.hints.masterHint)}" placeholder="不要写密码本身" /></div>
     <div class="info-banner warn">${icon('info')}<span>提示以明文保存 · 请勿填写密码本身</span></div>`;
   return '';
 }
@@ -678,69 +694,67 @@ function specificDialog() {
     const target = state.entries.find(e => e.id === dialog.id);
     if (!target) { dialog = null; return ''; }
     return `<div class="dialog compact warning" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title">
-      ${modalHead('trash','删除这个账户？','')}
+      ${modalHead('trash','删除这个账户？')}
       <div class="dialog-scroll"><p class="dialog-body-text">删除后无法恢复。</p><div class="delete-summary">${avatar(target.account)}<div class="grow"><div class="delete-summary-name">${esc(target.account)}</div><div class="delete-summary-sec">${esc(hostOf(target.url) || '未填写网址')}</div></div></div>${dialog.error ? `<div style="margin-top:16px">${banner(dialog.error)}</div>`:''}</div>
       <div class="dialog-foot"><button type="button" class="btn ghost dialog-background" data-action="close-dialog">取消</button>${button('确认删除',{action:'confirm-delete',icon:'trash',kind:'danger-fill delete-go',disabled:dialog.busy})}</div>
     </div>`;
   }
   if (dialog.type === 'discard') {
-    return `<div class="dialog compact" role="dialog" aria-modal="true" aria-labelledby="dialog-title">${modalHead('edit','放弃未保存的修改？','')}<div class="dialog-scroll"><p class="dialog-body-text">当前修改尚未保存。</p></div>
+    return `<div class="dialog compact" role="dialog" aria-modal="true" aria-labelledby="dialog-title">${modalHead('edit','放弃未保存的修改？')}<div class="dialog-scroll"><p class="dialog-body-text">当前修改尚未保存。</p></div>
       <div class="dialog-foot"><button type="button" class="btn secondary" data-action="close-dialog">继续编辑</button>${button('放弃修改',{action:'confirm-discard',kind:'danger-fill'})}</div></div>`;
   }
   if (dialog.type === 'discard-generator') {
-    return `<div class="dialog compact" role="dialog" aria-modal="true" aria-labelledby="dialog-title">${modalHead('wand','不使用这个密码？','')}<div class="dialog-scroll"><p class="dialog-body-text">生成结果尚未填入。</p></div>
+    return `<div class="dialog compact" role="dialog" aria-modal="true" aria-labelledby="dialog-title">${modalHead('wand','不使用这个密码？')}<div class="dialog-scroll"><p class="dialog-body-text">生成结果尚未填入。</p></div>
       <div class="dialog-foot"><button type="button" class="btn secondary" data-action="close-discard-generator">继续生成</button>${button('丢弃生成结果',{action:'confirm-generator-discard',kind:'danger-fill'})}</div></div>`;
   }
   if (dialog.type === 'leave-access') {
-    return `<div class="dialog compact" role="dialog" aria-modal="true" aria-labelledby="dialog-title">${modalHead('shield','保存账户密码？','')}<div class="dialog-scroll"><p class="dialog-body-text">账户密码尚未保存。</p></div><div class="dialog-foot"><button type="button" class="btn ghost" data-action="close-dialog">暂不保存</button>${button('保存修改',{action:'save-entry',icon:'check',kind:'primary'})}</div></div>`;
+    return `<div class="dialog compact" role="dialog" aria-modal="true" aria-labelledby="dialog-title">${modalHead('shield','保存账户密码？')}<div class="dialog-scroll"><p class="dialog-body-text">账户密码尚未保存。</p></div><div class="dialog-foot"><button type="button" class="btn ghost" data-action="close-dialog">暂不保存</button>${button('保存修改',{action:'save-entry',icon:'check',kind:'primary'})}</div></div>`;
   }
   if (dialog.type === 'settings') {
     const prot = state.passwordProtected;
     return `<div class="dialog settings-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
-      ${modalHead('settings','设置','PREFERENCES · 牢坚果')}
+      ${modalHead('settings','设置')}
       <div class="dialog-scroll settings-scroll">
         <section class="settings-section" aria-label="默认展示页面">
-          <div class="settings-head"><span class="settings-icon">${icon('monitor')}</span><div><h3>默认展示页面</h3><p>打开应用先看到这里</p></div></div>
+          <div class="settings-head"><span class="settings-icon">${icon('monitor')}</span><div><div class="settings-title-row"><h3>默认展示页面</h3>${helpTip('下次启动应用时默认进入的页面，仅保存在本机。')}</div></div></div>
           <div class="page-choices" role="group" aria-label="选择默认展示页面">${defaultPageOptions()}</div>
         </section>
         <section class="settings-section widget-layer-section" aria-label="桌面挂件层级">
-          <div class="settings-head"><span class="settings-icon layer-icon">${icon('pin')}</span><div><h3>桌面挂件层级</h3><p>挂件与普通窗口的前后关系</p></div><span class="settings-badge ${state.widgetLayer === 'top' ? 'top' : 'desk'}">${WIDGET_LAYERS[state.widgetLayer].label}</span></div>
+          <div class="settings-head"><span class="settings-icon layer-icon">${icon('pin')}</span><div><div class="settings-title-row"><h3>桌面挂件层级</h3>${helpTip('贴在桌面：位于普通窗口下方，不抢焦点。置顶最上层：始终悬浮在最前。修改会立即应用到全部挂件，并仅保存在本机。')}</div></div><span class="settings-badge ${state.widgetLayer === 'top' ? 'top' : 'desk'}">${WIDGET_LAYERS[state.widgetLayer].label}</span></div>
           <div class="layer-choices" role="group" aria-label="选择桌面挂件层级">${widgetLayerOptions()}</div>
-          <p class="layer-note">${icon('check')}<span>立即应用到全部挂件 · 设为新挂件默认 · 仅本机</span></p>
         </section>
         <section class="settings-section" aria-label="访问保护">
-          <div class="settings-head"><span class="settings-icon ${prot ? 'is-on' : ''}">${icon(prot ? 'lock' : 'unlock')}</span><div><h3>访问保护</h3><p>${prot ? '一个主密码，解锁全部' : '本机加密，打开即用'}</p></div><span class="settings-badge ${prot ? 'on' : ''}">${prot ? '已开启 · 一个主密码' : '默认 · 无需密码'}</span></div>
+          <div class="settings-head"><span class="settings-icon ${prot ? 'is-on' : ''}">${icon(prot ? 'lock' : 'unlock')}</span><div><div class="settings-title-row"><h3>访问保护</h3>${helpTip(prot ? '启动、重启、锁定后只需输入一个主密码；失焦会自动锁定。' : '数据以 AES-256-GCM 加密保存在本机，并由本机凭证自动解锁。共用电脑建议开启主密码保护。')}</div></div><span class="settings-badge ${prot ? 'on' : ''}">${prot ? '已开启 · 一个主密码' : '默认 · 无需密码'}</span></div>
           ${prot ? `<div class="settings-protect on"><div class="protect-facts"><span>${icon('check')}启动需主密码</span><span>${icon('check')}解锁一次看全部</span><span>${icon('lock')}锁定 / 失焦自动保护</span></div><div class="settings-actions">${button('修改主密码',{action:'change-master',icon:'key',kind:'secondary sm'})}${button('关闭密码保护',{action:'disable-password',icon:'unlock',kind:'danger-outline sm'})}</div></div>`
-      : `<div class="settings-protect"><div class="protect-facts"><span>${icon('unlock')}打开无需密码</span><span>${icon('shield')}AES-256-GCM 加密</span><span title="随机凭证保存在本机设置；能使用这台电脑及当前系统账户的人可直接查看数据">${icon('monitor')}本机凭证自动解锁</span></div><div class="settings-actions">${button('开启密码保护',{action:'enable-password',icon:'lock',kind:'primary sm'})}<span class="protect-hint">${icon('info')}共用电脑建议开启</span></div></div>`}
+      : `<div class="settings-protect"><div class="protect-facts"><span>${icon('unlock')}打开无需密码</span><span>${icon('shield')}AES-256-GCM 加密</span><span title="随机凭证保存在本机设置；能使用这台电脑及当前系统账户的人可直接查看数据">${icon('monitor')}本机凭证自动解锁</span></div><div class="settings-actions">${button('开启密码保护',{action:'enable-password',icon:'lock',kind:'primary sm'})}</div></div>`}
         </section>
         ${prot ? `<section class="settings-section" aria-label="密码提示">
-          <div class="settings-head"><span class="settings-icon hint-icon">${icon('key')}</span><div><h3>密码提示</h3><p>解锁前可查看的明文线索</p></div><span class="hint-public-badge">明文 · 不能解锁</span></div>
+          <div class="settings-head"><span class="settings-icon hint-icon">${icon('key')}</span><div><div class="settings-title-row"><h3>密码提示</h3>${helpTip('解锁前可在登录页主动查看；提示以明文保存，不能用于解锁。')}</div></div><span class="hint-public-badge">明文 · 不能解锁</span></div>
           <div class="hint-summary">${state.hints.masterHint ? `<p class="hint-summary-text">${esc(state.hints.masterHint)}</p>` : '<p class="hint-summary-empty">尚未设置提示</p>'}${button(state.hints.masterHint ? '修改提示' : '设置提示',{action:'edit-hint',icon:'edit',kind:'secondary sm'})}</div>
         </section>` : ''}
         ${window.__keynestUpdate ? window.__keynestUpdate.section() : ''}
-        <p class="settings-footnote">${icon('info')}<span>保险库位置：<code title="${esc(state.path)}">${esc(state.path)}</code><br/>牢坚果 ${esc(state.version)} · ${prot ? '磁盘密文 + 明文提示' : '磁盘密文 + 本机凭证'}</span></p>
+        <p class="settings-footnote">${icon('folder')}<span>保险库位置：<code title="${esc(state.path)}">${esc(state.path)}</code><br/>牢坚果 ${esc(state.version)}</span></p>
       </div>
       <div class="dialog-foot"><button type="button" class="btn secondary" data-action="close-dialog">完成</button></div>
     </div>`;
   }
   if (dialog.type === 'enable-password' || dialog.type === 'change-master' || dialog.type === 'disable-password' || dialog.type === 'hint') {
     const meta = {
-      'enable-password': { glyph: 'shield', title: '开启密码保护', eyebrow: 'SECURITY · 一个主密码', intro: '设置一个主密码，打开、重启、锁定后都只用它。', submit: dialog.busy ? '正在开启…' : '开启密码保护', btnIcon: 'lock' },
-      'change-master': { glyph: 'key', title: '修改主密码', eyebrow: 'SECURITY · 主密码', intro: '换一个新主密码，下次解锁生效。', submit: dialog.busy ? '正在更新…' : '更新主密码', btnIcon: 'check' },
-      'disable-password': { glyph: 'unlock', title: '关闭密码保护', eyebrow: 'SECURITY · 恢复默认', intro: '关闭后恢复打开即用，需验证当前主密码。', submit: dialog.busy ? '正在关闭…' : '确认关闭密码保护', btnIcon: 'unlock' },
-      'hint': { glyph: 'key', title: state.hints.masterHint ? '修改密码提示' : '设置密码提示', eyebrow: 'SECURITY · 密码提示', intro: '写一句只有自己懂的回忆线索。', submit: dialog.busy ? '正在保存…' : '保存密码提示', btnIcon: 'check' },
+      'enable-password': { glyph: 'shield', title: '开启密码保护', submit: dialog.busy ? '正在开启…' : '开启密码保护', btnIcon: 'lock' },
+      'change-master': { glyph: 'key', title: '修改主密码', submit: dialog.busy ? '正在更新…' : '更新主密码', btnIcon: 'check' },
+      'disable-password': { glyph: 'unlock', title: '关闭密码保护', submit: dialog.busy ? '正在关闭…' : '确认关闭密码保护', btnIcon: 'unlock' },
+      'hint': { glyph: 'key', title: state.hints.masterHint ? '修改密码提示' : '设置密码提示', submit: dialog.busy ? '正在保存…' : '保存密码提示', btnIcon: 'check' },
     }[dialog.type];
     const notice = dialog.type === 'enable-password'
-      ? `<div class="info-banner warn">${icon('info')}<span>忘记无法找回 · 提示明文保存，勿写密码本身</span></div>`
+      ? `<div class="info-banner warn">${icon('info')}<span>忘记无法找回 · 提示为明文，勿写密码本身</span></div>`
       : dialog.type === 'disable-password'
         ? `<div class="info-banner warn">${icon('info')}<span>关闭后，这台电脑的使用者可直接查看全部内容</span></div>`
         : dialog.type === 'change-master'
           ? `<div class="info-banner">${icon('info')}<span>下次解锁使用新主密码 · 当前会话保持解锁</span></div>`
           : '';
     return `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
-      ${modalHead(meta.glyph, meta.title, meta.eyebrow)}
+      ${modalHead(meta.glyph, meta.title)}
       <form id="dialog-form" novalidate autocomplete="off" class="dialog-form-wrap"><div class="dialog-scroll">
-        <p class="dialog-intro">${meta.intro}</p>
         <div class="dialog-form">
           ${dialog.error ? banner(dialog.error) : ''}
           ${passwordDialogFields(dialog.type, dialog)}
@@ -827,23 +841,23 @@ function generatorMarkup() {
     : opts.upper && opts.lower && !opts.digits && !opts.symbols ? 'letters' : 'custom';
   const strength = g.preview?.strength;
   const preview = `<section class="gen-preview" aria-label="生成的密码">
-    <span class="eyebrow">${icon(isPattern?'format':'dice')} ${isPattern?'按规律生成':'随机强密码'} · 预览</span>
+    <span class="gen-preview-label">${icon(isPattern?'format':'dice')}<span>${isPattern?'按规律生成':'随机强密码'} · 预览</span></span>
     <div class="gen-result" id="generator-result" aria-live="polite">${esc(p || '正在生成…')}</div>
-    ${strength ? `<div class="gen-strength ${isPattern && (strength.entropy_bits || 0) < 45 ? 'severe' : ''}"><span class="strength-tag">${esc(strength.label)}</span>${isPattern ? `约 ${Math.round(strength.entropy_bits ?? 0)} bits 的猜测空间<span class="sep">·</span><span>${esc(strength.detail)}</span>` : `<span>约 ${Math.round(strength.entropy_bits)} bits 熵</span><span class="sep">·</span><span>${esc(strength.detail)}</span>`}</div>` : ''}
+    ${strength ? `<div class="gen-strength ${isPattern && (strength.entropy_bits || 0) < 45 ? 'severe' : ''}"><span class="strength-tag">${esc(strength.label)}</span>${isPattern ? `<span>约 ${Math.round(strength.entropy_bits ?? 0)} bits 的猜测空间</span><span class="sep">·</span><span>${esc(strength.detail)}</span>` : `<span>约 ${Math.round(strength.entropy_bits)} bits 熵</span><span class="sep">·</span><span>${esc(strength.detail)}</span>`}</div>` : ''}
   </section>`;
   const randomControls = `<div id="random-controls">
     <div class="gen-block">
-      <div class="gen-section-title">${icon('key')}<span>密码长度</span></div>
-      <div class="stepper"><span class="small muted">8–128 位</span>${stepInput(opts.length)}</div>
+      <div class="gen-section-title">${icon('key')}<span>密码长度</span><span class="gen-range">8–128 位</span></div>
+      <div class="stepper">${stepInput(opts.length)}</div>
     </div>
     <div class="gen-block" style="margin-bottom:7px">
-      <div class="gen-section-title"><span class="number">A</span><span>包含的字符类型</span></div>
-      <div class="gen-presets" aria-label="常用字符要求"><button type="button" class="gen-preset ${randomPreset==='all'?'active':''}" data-action="random-preset" data-preset="all">全部字符</button><button type="button" class="gen-preset ${randomPreset==='alnum'?'active':''}" data-action="random-preset" data-preset="alnum">字母数字 · 无符号</button><button type="button" class="gen-preset ${randomPreset==='letters'?'active':''}" data-action="random-preset" data-preset="letters">仅字母</button></div>
+      <div class="gen-section-title">${icon('check')}<span>包含的字符类型</span></div>
+      <div class="gen-presets" aria-label="常用字符要求"><button type="button" class="gen-preset ${randomPreset==='all'?'active':''}" data-action="random-preset" data-preset="all" aria-pressed="${randomPreset==='all'}">全部字符</button><button type="button" class="gen-preset ${randomPreset==='alnum'?'active':''}" data-action="random-preset" data-preset="alnum" aria-pressed="${randomPreset==='alnum'}">字母数字 · 无符号</button><button type="button" class="gen-preset ${randomPreset==='letters'?'active':''}" data-action="random-preset" data-preset="letters" aria-pressed="${randomPreset==='letters'}">仅字母</button></div>
       <div class="checks">${[
         ['upper','大写字母','A–Z'],['lower','小写字母','a–z'],['digits','数字','0–9'],['symbols','特殊符号','! @ # …']
       ].map(([key,label,hint]) => `<label class="check"><input type="checkbox" data-random="${key}" ${opts[key] ? 'checked' : ''}/><span>${label}<small>${hint}</small></span></label>`).join('')}</div>
     </div>
-    <div class="gen-note">${icon('shield')}<span>系统安全随机 · <strong>每种已选字符至少出现一次</strong></span></div>
+    <div class="gen-note">${icon('shield')}<span>系统安全随机 · <strong>每种已选字符至少一次</strong></span></div>
   </div>`;
   const savedRules = state.patterns.length ? `<div class="gen-block saved-rules">
     <div class="gen-section-title">${icon('notes')}<span>已记住的规律</span><span class="saved-count">${state.patterns.length}</span></div>
@@ -852,34 +866,36 @@ function generatorMarkup() {
   const patternControls = `<div id="pattern-controls" class="gen-pattern-view">
     ${savedRules}
     <div class="gen-block">
-      <div class="gen-section-title"><span class="number">1</span><span>固定前缀 + 网址信息</span></div>
-      <div class="field"><label for="new-pattern-prefix">固定前缀 <span class="hint">如公司缩写</span></label>${passwords({id:'new-pattern-prefix',type:'text',value:g.pattern.prefix,placeholder:'例如 Nest-',maxlength:128,toggle:false})}</div>
+      <div class="gen-section-title">${icon('format')}<span>固定前缀 + 网址信息</span></div>
+      <div class="gen-columns">
+        <div class="field"><label for="new-pattern-prefix">固定前缀</label>${passwords({id:'new-pattern-prefix',type:'text',value:g.pattern.prefix,placeholder:'例如 Nest-',maxlength:128,toggle:false})}</div>
+        <div class="field"><label for="new-pattern-extra">结尾字符 <span class="hint">选填</span></label>${passwords({id:'new-pattern-extra',type:'text',value:g.pattern.extra,placeholder:'例如 ! 或 2026',maxlength:128,toggle:false})}</div>
+      </div>
       <div class="field"><label for="new-pattern-url">网址</label>${passwords({id:'new-pattern-url',type:'text',value:g.pattern.url,placeholder:'https://example.com',prefix:'globe',maxlength:2048,toggle:false})}</div>
       <div class="gen-columns">
         <div class="field"><label for="pattern-source">网址来源</label><select id="pattern-source">${Object.entries(patternLabels).map(([k,v]) => `<option value="${k}" ${g.pattern.source === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
         <div class="field"><label for="pattern-length">网址字段长度</label><input class="control num-input" id="pattern-length" type="number" min="3" max="128" value="${g.pattern.length}"/></div>
       </div>
-      <div class="field" style="margin-top:14px"><label for="new-pattern-extra">结尾规则 <span class="hint">可选</span></label>${passwords({id:'new-pattern-extra',type:'text',value:g.pattern.extra,placeholder:'例如 ! 或 2026',maxlength:128,toggle:false})}</div>
       <div class="preset-explain" id="pattern-explain">${patternExample(g.pattern)}</div>
     </div>
     <div class="gen-block" style="margin-bottom:7px">
-      <div class="gen-section-title"><span class="number">2</span><span>字符要求</span></div>
+      <div class="gen-section-title">${icon('check')}<span>字符要求</span></div>
       <div class="checks pattern-policy-checks">
         <label class="check"><input id="pattern-require-upper" type="checkbox" ${g.pattern.policy?.requireUpper ? 'checked' : ''}/><span>包含大写字母<small>至少一个 A–Z</small></span></label>
         <label class="check"><input id="pattern-require-lower" type="checkbox" ${g.pattern.policy?.requireLower ? 'checked' : ''}/><span>包含小写字母<small>至少一个 a–z</small></span></label>
       </div>
       <label class="check" style="margin-top:10px"><input id="pattern-forbid-symbols" type="checkbox" ${g.pattern.policy?.forbidSymbols ? 'checked' : ''}/><span>不能有特殊符号<small>仅字母数字，补位用 X</small></span></label>
       <label class="check" style="margin-top:10px"><input id="pattern-ambiguous" type="checkbox" ${g.pattern.avoidAmbiguous ? 'checked' : ''}/><span>避开易混淆字符<small>0/O/o → X，1/l/I → A</small></span></label>
-      <div class="gen-note" style="margin-top:13px">${icon('info')}<span>同一规则始终生成同一结果 · 仅读取域名或路径 · 需要随机请选「随机强密码」</span></div>
+      <div class="gen-note" style="margin-top:13px">${icon('info')}<span>同一规则始终生成同一结果 ${helpTip('仅读取域名或路径；需要随机密码请切换到「随机强密码」。')}</span></div>
     </div>
     <div class="gen-block remember-pattern" style="margin-bottom:7px">
       <div class="gen-section-title">${icon('shield')}<span>记住这条规律</span></div>
       <div class="remember-row"><input id="pattern-rule-name" type="text" maxlength="40" autocomplete="off" placeholder="例如：公司邮箱规则" value="${esc(g.ruleName || '')}" aria-label="规律名称"/><button type="button" class="btn ${g.ruleId?'secondary':'soft'} sm" data-action="remember-pattern" ${state.unlocked && !g.remembering ? '' : 'disabled'}>${g.remembering ? '保存中…' : g.ruleId ? '更新规律' : '记住规律'}</button></div>
-      <p class="remember-hint">${state.unlocked ? (g.ruleId ? '修改后点「更新规律」' : '加密保存在本机 · 不同步') : '解锁后可保存并复用'}</p>
+      <p class="remember-hint">${state.unlocked ? (g.ruleId ? '修改后点「更新规律」' : '仅保存在本机') : '解锁后可保存'}</p>
     </div>
   </div>`;
   return `<div class="generator-backdrop" data-action="close-generator"></div><aside class="generator-panel" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
-    ${modalHead('wand','密码生成器','牢坚果 · 本地生成')}
+    ${modalHead('wand','密码生成器')}
     <div class="gen-body">
       <div class="gen-tabs" role="tablist" aria-label="生成方式"><button type="button" role="tab" class="gen-tab ${!isPattern ? 'active' : ''}" aria-selected="${!isPattern}" data-action="generator-tab" data-tab="random">${icon('dice')}随机强密码</button><button type="button" role="tab" class="gen-tab ${isPattern ? 'active' : ''}" aria-selected="${isPattern}" data-action="generator-tab" data-tab="pattern">${icon('format')}按规律生成</button></div>
       ${preview}${isPattern ? patternControls : randomControls}
@@ -911,6 +927,10 @@ function renderOverlay() {
     first?.focus();
   } else if (target.querySelector('.dialog input:not([disabled])')) {
     $('.dialog input:not([disabled])', target)?.focus();
+  } else if (target.querySelector('.dialog')) {
+    const dlg = target.querySelector('.dialog');
+    dlg.setAttribute('tabindex', '-1');
+    dlg.focus({ preventScroll: true });
   }
 }
 function openGenerator(tab = 'random', target = null) {
@@ -1003,7 +1023,8 @@ function beginDraft(entry = null) {
   dialog = null; clearGenerator();
   state.editingId = entry?.id || 'new'; state.passwordVisible = false;
   state.draft = draftFor(entry || {account:'',password:'',url:'',notes:''});
-  state.savedKey = entry ? draftKey(state.draft) : '';
+  // A brand-new form starts clean; it only becomes dirty once the user edits it.
+  state.savedKey = draftKey(state.draft);
   state.detailError = ''; state.selectedId = entry?.id || null;
   state.mobileDetail = true;
   render();
@@ -1232,7 +1253,13 @@ async function handleAction(action, el, event) {
       break;
     case 'select-entry': {
       const next = state.entries.find(e => e.id === el.dataset.id);
-      if (!next || (next.id === state.selectedId && !state.editingId)) break;
+      if (!next) break;
+      if (next.id === state.selectedId && !state.editingId) {
+        // On a phone the first record is selected by default; tapping it must
+        // still open the single-column detail pane.
+        if (!state.mobileDetail) { state.mobileDetail = true; state.passwordVisible = false; render(); }
+        break;
+      }
       if (isDirty()) { attemptLeave('editing-replace'); break; }
       state.selectedId = next.id; state.editingId = null; state.draft = null; state.passwordVisible = false; state.detailError = ''; state.savedKey = '';
       state.mobileDetail = true;
@@ -1244,18 +1271,20 @@ async function handleAction(action, el, event) {
       if (!entry || !state.unlocked) break;
       state.passwordVisible = !state.passwordVisible; renderDetail();
       break;
-    case 'copy-entry-password': if (entry && state.passwordVisible) await copyText(entry.password, '账户密码已复制'); break;
+    case 'copy-entry-password': if (entry && state.unlocked) await copyText(entry.password, '账户密码已复制'); break;
     case 'copy-account': if (entry) await copyText(entry.account, '账户已复制'); break;
+    case 'copy-url': if (entry?.url) await copyText(entry.url, '网址已复制'); break;
     case 'open-site': {
-      const uri = el.dataset.href;
-      if (!uri) break;
+      const raw = (el.dataset.href || '').trim();
+      if (!raw) break;
+      const candidate = /^[a-z][a-z\d+.-]*:/i.test(raw) ? raw : `https://${raw}`;
       let url;
-      try { url = new URL(uri); } catch { break; }
-      if (!['http:', 'https:'].includes(url.protocol)) break;
+      try { url = new URL(candidate); } catch { break; }
+      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) break;
       try {
-        if (window.__TAURI__?.opener?.openUrl) await window.__TAURI__.opener.openUrl(uri);
-      else toast('在浏览器中打开：' + uri);
-    } catch { toast('请手动复制网址到浏览器打开', 'warn'); }
+        if (window.__TAURI__?.opener?.openUrl) await window.__TAURI__.opener.openUrl(url.href);
+        else toast('在浏览器中打开：' + url.href);
+      } catch { toast('请手动复制网址到浏览器打开', 'warn'); }
       break;
     }
     case 'delete-entry': if (entry) openVaultDialog('delete', {id:entry.id, error:'', busy:false}); break;
@@ -1345,7 +1374,8 @@ async function handleAction(action, el, event) {
       generator.random.upper = true; generator.random.lower = true;
       generator.random.digits = preset !== 'letters';
       generator.random.symbols = preset === 'all';
-      generator.preview = null; renderOverlay(); await regenerate(); break;
+      generator.preview = null; renderOverlay(); await regenerate();
+      $(`.generator-panel .gen-preset[data-preset="${preset}"]`)?.focus(); break;
     }
     case 'remember-pattern': {
       if (!generator || generator.tab !== 'pattern' || generator.remembering) break;
@@ -1406,6 +1436,35 @@ async function openRecordInApp(target) {
 }
 
 // ---------- DOM event wiring ----------
+function activeTrapRoot() {
+  const syncEl = $('#sync-panel');
+  if (syncEl && syncEl.getAttribute('aria-hidden') === 'false') return syncEl;
+  if (dialog && state.unlocked) return $('.modal-backdrop .dialog');
+  if (generator) return $('.generator-panel');
+  if (window.__keynestWork?.isOpen?.()) return $('#work-root .wk-modal');
+  return null;
+}
+function trapTabKey(e) {
+  const root = activeTrapRoot();
+  if (!root) return;
+  const nodes = Array.from(root.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'))
+    .filter(el => !el.hasAttribute('hidden') && (el.offsetWidth > 0 || el.offsetHeight > 0 || el === document.activeElement));
+  if (!nodes.length) { e.preventDefault(); return; }
+  const first = nodes[0], last = nodes[nodes.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey && (active === first || !root.contains(active))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (active === last || !root.contains(active))) { e.preventDefault(); first.focus(); }
+}
+document.addEventListener('click', e => {
+  const el = e.target;
+  if (!el || !el.classList) return;
+  if (el.classList.contains('modal-backdrop') && dialog && !dialog.busy) {
+    if (dialog.type === 'discard-generator') { dialog = null; renderOverlay(); }
+    else closeSpecificDialog();
+    return;
+  }
+  if (el.id === 'overlay-root' && generator && !dialog) tryCloseGenerator();
+});
 document.addEventListener('click', e => {
   const target = e.target.closest('[data-action]');
   if (!target || target.disabled) return;
@@ -1418,13 +1477,37 @@ document.addEventListener('click', e => {
   void handleAction(action, target, e);
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Tab') { trapTabKey(e); return; }
   if (e.key === 'Escape') {
+    hideHelp();
     if (generator && !dialog) { e.preventDefault(); tryCloseGenerator(); }
     else if (window.__keynestSync?.isOpen() && !dialog) { e.preventDefault(); window.__keynestSync.close(); }
-    else if (dialog && !dialog.busy && dialog.type !== 'delete') { e.preventDefault(); clearGenerator(); closeSpecificDialog(); }
+    else if (dialog && !dialog.busy) {
+      e.preventDefault();
+      if (dialog.type === 'discard-generator') { dialog = null; renderOverlay(); }
+      else { clearGenerator(); closeSpecificDialog(); }
+    }
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && state.view === 'vault' && state.editingId) {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'k') {
+    if (dialog || generator || window.__keynestSync?.isOpen?.()) return;
+    if (window.__keynestWork?.isOpen?.()) { e.preventDefault(); window.__keynestWork.focusSearch?.(); return; }
+    if (state.view === 'vault' && state.unlocked) { e.preventDefault(); const s = $('#search'); s?.focus(); s?.select?.(); }
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'n') {
+    if (dialog || generator || window.__keynestSync?.isOpen?.()) return;
+    if (window.__keynestWork?.isOpen?.()) { e.preventDefault(); window.__keynestWork.newRecord?.(); return; }
+    if (state.view === 'vault' && state.unlocked) {
+      e.preventDefault();
+      if (state.busy || state.draft) return;
+      if (isDirty()) { toast('请先保存或取消当前修改', 'warn'); return; }
+      beginDraft();
+    }
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 's' && state.view === 'vault' && state.editingId) {
     e.preventDefault(); void saveDraft();
   }
 });
@@ -1512,6 +1595,55 @@ if (typeof window !== 'undefined') window.__keynestIsProtected = () => state.pas
 
 window.addEventListener('focus', () => { if (!state.passwordProtected && !state.unlocked && state.view === 'loading') void tryAutoResume(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !state.passwordProtected && !state.unlocked && state.view === 'loading') void tryAutoResume(); });
+
+// Contextual "?" help tips: one floating tooltip shared by every surface.
+let helpTrigger = null;
+function helpBubble() {
+  let el = document.getElementById('help-tip-pop');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'help-tip-pop';
+    el.className = 'help-tip-pop';
+    el.setAttribute('role', 'tooltip');
+    document.body.append(el);
+  }
+  return el;
+}
+function showHelp(trigger) {
+  const text = trigger?.dataset?.help;
+  if (!text) return;
+  const pop = helpBubble();
+  pop.textContent = text;
+  pop.classList.add('show');
+  helpTrigger = trigger;
+  trigger.setAttribute('aria-describedby', 'help-tip-pop');
+  const r = trigger.getBoundingClientRect();
+  const p = pop.getBoundingClientRect();
+  let left = r.left + r.width / 2 - p.width / 2;
+  left = Math.max(10, Math.min(window.innerWidth - p.width - 10, left));
+  let top = r.bottom + 8;
+  if (top + p.height > window.innerHeight - 10) top = Math.max(10, r.top - p.height - 8);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+function hideHelp() {
+  if (helpTrigger) helpTrigger.removeAttribute('aria-describedby');
+  helpTrigger = null;
+  document.getElementById('help-tip-pop')?.classList.remove('show');
+}
+document.addEventListener('mouseover', e => { const t = e.target.closest?.('[data-help]'); if (t) showHelp(t); });
+document.addEventListener('mouseout', e => { const t = e.target.closest?.('[data-help]'); if (t && !t.contains(e.relatedTarget)) hideHelp(); });
+document.addEventListener('focusin', e => { const t = e.target.closest?.('[data-help]'); if (t && t.matches(':focus-visible')) showHelp(t); });
+document.addEventListener('focusout', e => { if (e.target.closest?.('[data-help]')) hideHelp(); });
+document.addEventListener('click', e => {
+  const t = e.target.closest?.('[data-help]');
+  if (!t) { hideHelp(); return; }
+  e.preventDefault();
+  const pop = document.getElementById('help-tip-pop');
+  if (helpTrigger === t && pop?.classList.contains('show')) hideHelp(); else showHelp(t);
+});
+window.addEventListener('scroll', hideHelp, true);
+window.addEventListener('resize', hideHelp);
 
 document.addEventListener('contextmenu', e => {
   const text = e.target.closest('input,textarea,button');

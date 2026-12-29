@@ -48,7 +48,7 @@ function toast(message) {
 function barHtml() {
   const top = layer === 'top';
   return `<header class="wg-bar" id="wg-bar">
-    <span class="wg-mark" data-tauri-drag-region>${icon('lock')}</span>
+    <span class="wg-mark" data-tauri-drag-region>${icon('nut')}</span>
     <span class="wg-kind" data-tauri-drag-region>${kind === 'task' ? '任务挂件' : '笔记挂件'}<em class="wg-layer-tag ${top ? 'top' : ''}">${top ? '置顶最上层' : '贴在桌面'}</em></span>
     <span class="wg-grip" data-tauri-drag-region></span>
     <div class="wg-bar-actions">
@@ -81,14 +81,14 @@ function taskHtml(task) {
           <h1 class="wg-title ${task.completed ? 'done' : ''}" title="${esc(task.title)}">${esc(task.title)}</h1>
         </div>
       </div>
-      <p class="wg-text ${task.details ? '' : 'empty'}">${task.details ? esc(task.details) : '没有补充详情，可在牢坚果中编辑补充。'}</p>
+      <p class="wg-text ${task.details ? '' : 'empty'}">${task.details ? esc(task.details) : '暂无详情'}</p>
       ${chips.trim() ? `<div class="wg-meta">${chips}</div>` : ''}
     </main>
     <footer class="wg-foot"><span>更新于 ${esc(fmtShort(task.updatedAt))}</span><span class="wg-brandtext">${icon('shield')}牢坚果 · 任务</span></footer>`;
 }
 function noteHtml(note) {
   const catIndex = Math.max(0, CATS.indexOf(note.category));
-  const body = note.body ? esc(note.body) : '<span class="muted">这条笔记还没有正文，可在牢坚果中编辑补充。</span>';
+  const body = note.body ? esc(note.body) : '<span class="muted">暂无正文</span>';
   const materials = (note.materials || []).length;
   const meta = materials ? `<span class="wg-chip">${icon('clip')}${materials} 份挂载资料</span>` : '';
   return `${barHtml()}
@@ -99,7 +99,7 @@ function noteHtml(note) {
       <div class="wg-note-body">${body}</div>
       ${meta ? `<div class="wg-meta">${meta}</div>` : ''}
     </main>
-    <footer class="wg-foot"><span>来自本机保险库</span><span class="wg-brandtext">${icon('shield')}牢坚果 · 笔记</span></footer>`;
+    <footer class="wg-foot"><span></span><span class="wg-brandtext">${icon('shield')}牢坚果 · 笔记</span></footer>`;
 }
 function paint() {
   if (!payload) return;

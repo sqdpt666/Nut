@@ -43,7 +43,7 @@ enum Command {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use keynest::generator::{self, PatternOptions, RandomOptions, UrlSource};
+    use keynest::generator::{self, PatternOptions, PatternPolicy, RandomOptions, UrlSource};
     let args = Arguments::parse();
     let password = match args.command {
         Command::Random {
@@ -83,6 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 source,
                 avoid_ambiguous,
                 extra,
+                policy: PatternPolicy::default(),
             })?
         }
     };

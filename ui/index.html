@@ -7,8 +7,6 @@
   <title>牢坚果 · 密码、任务与笔记</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="work.css" />
-  <link rel="stylesheet" href="shell.css" />
-  <link rel="stylesheet" href="refresh.css" />
   <link rel="stylesheet" href="update.css" />
   <script type="module" src="app.js"></script>
   <script type="module" src="sync.js"></script>
@@ -18,6 +16,22 @@
 <body>
   <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <defs>
+      <symbol id="i-nut" viewBox="0 0 64 64">
+        <g stroke-linecap="round" stroke-linejoin="round">
+          <path d="M36.2 6.2 C37.6 8 38.8 9.8 39.4 12" fill="none" stroke="#173236" stroke-width="3"/>
+          <path d="M10.5 22.5 C11.5 13 18 7.5 32 7.5 C46 7.5 52.5 13 53.5 22.5 C44 26 20 26 10.5 22.5 Z" fill="#C48652" stroke="#173236" stroke-width="2.4"/>
+          <path d="M20 12.8 C23.8 16 26.8 19.6 28.6 24.2 M32 9.6 V24.6 M44 12.8 C40.2 16 37.2 19.6 35.4 24.2" fill="none" stroke="#96603A" stroke-width="1.6" opacity=".72"/>
+          <path d="M16.5 21.5 C12 31 13.8 44.5 24.8 54.2 C27.8 56.8 30.1 58.4 32 59.2 C33.9 58.4 36.2 56.8 39.2 54.2 C50.2 44.5 52 31 47.5 21.5 C38.5 25 25.5 25 16.5 21.5 Z" fill="#F2D096" stroke="#173236" stroke-width="2.4"/>
+          <path d="M22.2 30.4 L29.2 33 M41.8 30.4 L34.8 33" fill="none" stroke="#173236" stroke-width="2.5"/>
+          <circle cx="26.4" cy="35.5" r="2.3" fill="#173236"/>
+          <circle cx="37.6" cy="35.5" r="2.3" fill="#173236"/>
+          <path d="M27.6 41 C30.2 40.1 33.8 40.1 36.4 41" fill="none" stroke="#173236" stroke-width="2.3"/>
+          <path d="M28.6 48.1 V47.2 A3.4 3.4 0 0 1 35.4 47.2 V48.1" fill="none" stroke="#173236" stroke-width="2.3"/>
+          <rect x="26.6" y="48" width="10.8" height="7" rx="2" fill="#173236"/>
+          <circle cx="32" cy="50.7" r="1.15" fill="#F2D096"/>
+          <path d="M32 51.2 V53.2" fill="none" stroke="#F2D096" stroke-width="1.4"/>
+        </g>
+      </symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 018 0v3"/><path class="solid" d="M12 14a1 1 0 100 2 1 1 0 000-2z"/></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4-3.6 7.6-8 9-4.4-1.4-8-5-8-9V6z"/><path d="M8.5 12l2.4 2.4 4.6-4.8"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -50,10 +64,11 @@
       <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="3"/><path d="M8 10.5V7a4 4 0 017.6-1.7"/><path class="solid" d="M12 14.2a1 1 0 100 2 1 1 0 000-2z"/></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9.2 3.8h5.6l-.7 5.1 3.4 3.4H6.5l3.4-3.4z"/><path d="M12 12.3V21"/></symbol>
       <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 17v3.5"/></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13.5V19a1.5 1.5 0 01-1.5 1.5H6A1.5 1.5 0 014.5 19V8.5A1.5 1.5 0 016 7h5.5"/></symbol>
     </defs>
   </svg>
   <div id="app" aria-busy="true">
-    <div class="loading"><span class="lock-orbit"><svg class="icon"><use href="#i-lock"></use></svg></span><p>正在准备你的保险库…</p></div>
+    <div class="loading"><span class="lock-orbit"><svg class="icon"><use href="#i-nut"></use></svg></span><p>正在准备你的保险库…</p></div>
   </div>
   <div id="overlay-root"></div>
   <div id="verify-root"></div>

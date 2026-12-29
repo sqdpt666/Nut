@@ -1,23 +1,66 @@
+# 构建产物与依赖（可由源码重新生成）
 /target/
 /dist/
 /node_modules/
+/gen/
+
+# 本地保险库、资料文件与运行时数据
 *.keynest
+*.keynest.new
+*.keynest.bak
+*.keynest.materials/
+preferences.json
+*.sqlite
+*.sqlite3
+
+# 测试、截图与工具缓存（可能包含 WebView 登录库、Cookie 和本机数据）
 /.test-results/
 /.test-tools/
 /.test-profile/
 /.screenshots/
 /.rfd-cache/
-/gen/
+/.gitleaks/
+/coverage/
+/playwright-report/
+/test-results/
+*.log
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.swp
+*~
 
+# 本机密钥、签名材料与环境变量绝不入库
 /.android-signing/
-
-# 本机密钥与环境变量绝不入库（更新签名私钥保存在仓库外）
-*.key
-*.pem
-*.p12
-*.pfx
 .env
 .env.*
+!.env.example
+!.env.sample
+!.env.template
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.ppk
+*.mobileprovision
+local.properties
+key.properties
+signing.properties
+.google-services.json
+google-services.json
 /.tauri/
-.claude
-.openidea
+.tauri/
+
+# 编辑器、IDE 与操作系统垃圾文件
+.vscode/
+.idea/
+.openidea/
+.claude/
+.DS_Store
+Thumbs.db
+desktop.ini
