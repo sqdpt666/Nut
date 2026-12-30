@@ -323,7 +323,7 @@ if (workRoot) {
     const quad = done ? `<span class="wk-qbadge ${QUADS[t.quadrant - 1]?.cls || 'q4'}">Q${Number(t.quadrant)}</span>` : '';
     return `<div class="wk-task-card ${done ? 'is-done' : ''}">
       <button type="button" class="wk-task-open" data-work-action="open-task" data-id="${wEsc(t.id)}" aria-label="查看任务：${wEsc(t.title)}">
-        <span class="wk-task-line">${quad}<span class="wk-task-title">${wEsc(t.title)}</span></span>
+        <span class="wk-task-line">${quad}<span class="wk-task-title">${wEsc(t.title)}</span>${isPinned('task', t.id) ? `<span class="wk-pin-mark" title="已挂到桌面任务卡" aria-label="已挂到桌面">${wIcon('pin')}</span>` : ''}</span>
         ${meta.trim() ? `<span class="wk-task-meta">${meta}</span>` : ''}
       </button>
       <button type="button" class="wk-round ${done ? 'checked' : ''}" data-work-action="toggle-task" data-id="${wEsc(t.id)}" title="${done ? '恢复为未完成' : '标记为已完成'}" aria-label="${done ? '恢复为未完成' : '标记为已完成'}：${wEsc(t.title)}">${done ? wIcon('check') : ''}</button>
@@ -337,9 +337,10 @@ if (workRoot) {
     const done = visible.filter(t => t.completed).sort((a, b) => b.updatedAt - a.updatedAt);
     const matrix = QUADS.map(quad => {
       const list = open.filter(t => Number(t.quadrant) === quad.n).sort((a, b) => dueOrder(a).localeCompare(dueOrder(b)));
+      const empty = q ? `<p class="wk-quad-empty">无匹配任务</p>` : `<button type="button" class="wk-quad-empty wk-quad-quick" data-work-action="new-task" data-quadrant="${quad.n}" title="在「${quad.short}」新建任务">${wIcon('plus')}<span>添加任务</span></button>`;
       return `<section class="wk-quad ${quad.cls}" aria-label="${quad.title}">
         <header class="wk-quad-head"><span class="wk-quad-num">Q${quad.n}</span><div class="wk-quad-title"><h2>${quad.short}</h2><p><span class="wk-quad-long">${quad.title} · </span>${list.length} 项</p></div><button type="button" class="wk-quad-add" data-work-action="new-task" data-quadrant="${quad.n}" title="在「${quad.short}」新建任务" aria-label="在「${quad.short}」新建任务">${wIcon('plus')}</button></header>
-        <div class="wk-quad-list">${list.length ? list.map(t => taskCard(t, notes)).join('') : `<p class="wk-quad-empty">${q ? '无匹配任务' : '暂无任务'}</p>`}</div>
+        <div class="wk-quad-list">${list.length ? list.map(t => taskCard(t, notes)).join('') : empty}</div>
       </section>`;
     }).join('');
     const noMatches = tasks.length > 0 && visible.length === 0;
@@ -351,7 +352,8 @@ if (workRoot) {
       const verified = perView() ? (W.verifiedTask?.id === summary.id ? W.verifiedTask : null) : summary;
       detail = verified ? renderTaskView(verified, notes) : renderLockedWorkDetail('task', summary);
     } else detail = renderEmptyDetail('task');
-    return `<div class="wk-page wk-tasks ${W.mobileDetail ? 'wk-detail-open' : ''}">
+    const hasDetail = Boolean(W.editing?.kind === 'task' || (W.selectedTaskId && taskById(W.selectedTaskId)));
+    return `<div class="wk-page wk-tasks ${hasDetail ? 'has-detail' : ''} ${W.mobileDetail ? 'wk-detail-open' : ''}">
       <section class="wk-board-pane">
         <header class="wk-page-head"><div class="wk-page-title"><h1>四象限任务</h1>${wHelp('按重要与紧急程度把任务放进四个象限；点象限右上角的 + 可直接在该象限新建。')}</div><button type="button" class="wk-btn wk-primary" data-work-action="new-task" title="新建任务（Ctrl+N）" ${W.busy ? 'disabled' : ''}>${wIcon('plus')}<span>新建任务</span></button></header>
         <div class="wk-toolbar">
@@ -365,9 +367,9 @@ if (workRoot) {
       <aside class="wk-detail-pane" aria-label="任务详情">${detail}</aside>
     </div>`;
   }
-  function renderEmptyDetail(kind) {
+  function renderEmptyDetail(kind, withCta = true) {
     const task = kind === 'task';
-    return `<div class="wk-empty-detail"><div class="wk-empty-art">${wIcon(task ? 'task' : 'notes')}</div><h2>${task ? '选择一项任务' : '选择一条笔记'}</h2></div>`;
+    return `<div class="wk-empty-detail"><div class="wk-empty-art">${wIcon(task ? 'task' : 'notes')}</div><h2>${task ? '选择一项任务' : '选择一条笔记'}</h2><p>${task ? '从看板中点选任务，查看详情与资料。' : '从左侧选一条查看，或新建一条笔记。'}</p>${task || !withCta ? '' : `<button type="button" class="wk-btn wk-primary wk-empty-cta" data-work-action="new-note">${wIcon('plus')}<span>新建笔记</span></button>`}</div>`;
   }
   function renderLockedWorkDetail(kind, summary) {
     const task = kind === 'task';
@@ -380,7 +382,6 @@ if (workRoot) {
       <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="task-back" aria-label="返回任务看板">${wIcon('back')}</button><div class="wk-detail-context"><span class="wk-context">任务详情</span><span class="wk-status-pill ${t.completed ? 'done' : ''}" id="wk-task-status-pill">${t.completed ? '已完成' : '进行中'}</span></div><div class="wk-detail-actions"><button type="button" class="wk-btn wk-sm wk-pin-toggle ${isPinned('task', t.id) ? 'is-pinned' : ''}" data-work-action="pin-task" data-id="${wEsc(t.id)}" title="${isPinned('task', t.id) ? '取消桌面挂件' : '挂到桌面'}" aria-pressed="${isPinned('task', t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('pin')}<span>${isPinned('task', t.id) ? '已挂桌面' : '挂到桌面'}</span></button><button type="button" class="wk-btn wk-sm" data-work-action="edit-task" data-id="${wEsc(t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('edit')}编辑</button><button type="button" class="wk-btn wk-sm wk-danger-ghost" data-work-action="delete-task" data-id="${wEsc(t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('trash')}删除</button></div></header>
       <div class="wk-detail-title-row" title="双击内容直接编辑"><span class="wk-qbadge ${QUADS[t.quadrant - 1]?.cls || 'q4'}">Q${t.quadrant}</span><h2>${wEsc(t.title)}</h2></div>
       <div class="wk-quad-caption">${wEsc(QUADS[t.quadrant - 1]?.title || '')} · ${wEsc(QUADS[t.quadrant - 1]?.short || '')}</div>
-      <p class="wk-edit-hint">${wIcon('edit')}双击内容直接编辑</p>
       <div class="wk-detail-body ${t.details ? '' : 'muted'}" title="双击内容直接编辑">${t.details ? richTextHtml(t.details) : '暂无补充详情'}</div>
       <dl class="wk-facts"><div><dt>来源</dt><dd>${t.source ? wEsc(t.source) : '<span class="muted">未填写</span>'}</dd></div><div><dt>截止日期</dt><dd>${t.dueDate ? `<span class="${!t.completed && t.dueDate < todayIso() ? 'wk-overdue' : ''}">${wEsc(t.dueDate)}</span>` : '<span class="muted">未设置</span>'}</dd></div><div><dt>最近更新</dt><dd title="${wEsc(fmtTime(t.updatedAt))}">${wEsc(fmtShort(t.updatedAt))}</dd></div></dl>
       <div class="wk-detail-foot"><button type="button" class="wk-toggle-done ${t.completed ? 'done' : ''}" data-work-action="toggle-task" data-id="${wEsc(t.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('check')}<span>${t.completed ? '标记为未完成' : '标记为已完成'}</span></button></div>
@@ -394,7 +395,7 @@ if (workRoot) {
     const linkedChecks = notes.length ? `<div class="wk-note-picks">${notes.map(n => `<label class="wk-check-card"><input type="checkbox" name="wk-task-note" value="${wEsc(n.id)}" ${d.noteIds.includes(n.id) ? 'checked' : ''} /><span>${wIcon('notes')}<span><strong>${wEsc(n.title)}</strong><small>${wEsc(n.category)} · ${wEsc(perView() ? '打开时验证并查看正文' : snippet(n.body, 42) || '暂无正文')}</small></span></label>`).join('')}</div>` : '<p class="wk-hint">暂无笔记</p>';
     const qOptions = QUADS.map(q => `<label class="wk-quad-option ${q.cls}"><input type="radio" name="wk-task-quadrant" value="${q.n}" ${Number(d.quadrant) === q.n ? 'checked' : ''} /><span><b>Q${q.n} · ${q.short}</b><small>${q.title}</small></span></label>`).join('');
     return `<form class="wk-detail wk-editor" id="wk-task-form" novalidate>
-      <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="cancel-edit" aria-label="取消并返回">${wIcon('back')}</button><div class="wk-detail-context"><span class="wk-context">${e.id ? '编辑任务' : '新建任务'}</span></div><div class="wk-detail-actions"><button type="button" class="wk-btn wk-sm" data-work-action="cancel-edit">取消</button><button type="button" class="wk-btn wk-primary wk-sm" data-work-action="save-task" ${W.busy ? 'disabled' : ''}>${wIcon('check')}${W.busy ? '保存中…' : '保存任务'}</button></div></header>
+      <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="cancel-edit" aria-label="取消并返回">${wIcon('back')}</button><div class="wk-detail-context"><span class="wk-context">${e.id ? '编辑任务' : '新建任务'}</span></div></header>
       <div class="wk-field"><label for="wk-task-title">任务标题 <em>必填</em></label><input id="wk-task-title" type="text" maxlength="160" autocomplete="off" placeholder="输入任务标题" value="${wEsc(d.title)}" /></div>
       <fieldset class="wk-field wk-quad-pick"><legend>放在哪个象限？</legend><div class="wk-quad-grid">${qOptions}</div></fieldset>
       <div class="wk-two"><div class="wk-field"><label for="wk-task-source">任务来源 <span>选填</span></label><input id="wk-task-source" type="text" maxlength="40" list="wk-source-list" autocomplete="off" placeholder="口头 / 微信 / ERP / 邮件" value="${wEsc(d.source)}" /><datalist id="wk-source-list"><option value="口头"></option><option value="微信"></option><option value="ERP"></option><option value="邮件"></option><option value="会议"></option><option value="其他"></option></datalist></div><div class="wk-field"><label for="wk-task-due">截止日期 <span>选填</span></label><input id="wk-task-due" type="date" value="${wEsc(d.dueDate)}" /></div></div>
@@ -412,7 +413,7 @@ if (workRoot) {
     return `<button type="button" class="wk-note-card ${selected ? 'selected' : ''}" data-work-action="open-note" data-id="${wEsc(n.id)}" aria-pressed="${selected}">
       <span class="wk-note-card-top"><span class="wk-cat ${catClass(n.category)}">${wEsc(n.category)}</span><time>${wEsc(fmtShort(n.updatedAt))}</time></span>
       <strong>${wEsc(n.title)}</strong><span class="wk-note-preview">${wEsc(perView() ? (W.verifiedNote?.id === n.id ? (snippet(W.verifiedNote.body, 74) || '暂无正文') : '验证后查看正文') : (snippet(n.body, 74) || '暂无正文'))}</span>
-      <span class="wk-note-card-foot">${n.sourceUrl ? `<span>${wIcon('globe')}${wEsc(hostLabel(n.sourceUrl))}</span>` : ''}${(n.materials || []).length ? `<span>${wIcon('clip')}${n.materials.length} 份资料</span>` : ''}</span>
+      <span class="wk-note-card-foot">${n.sourceUrl ? `<span>${wIcon('globe')}${wEsc(hostLabel(n.sourceUrl))}</span>` : ''}${(n.materials || []).length ? `<span>${wIcon('clip')}${n.materials.length} 份资料</span>` : ''}${isPinned('note', n.id) ? `<span class="wk-pin-mark" title="已挂到桌面便签">${wIcon('pin')}桌面</span>` : ''}</span>
     </button>`;
   }
   function hostLabel(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return '来源网址'; } }
@@ -427,8 +428,9 @@ if (workRoot) {
       const summary = noteById(W.selectedNoteId);
       const verified = perView() ? (W.verifiedNote?.id === summary.id ? W.verifiedNote : null) : summary;
       detail = verified ? renderNoteView(verified) : renderLockedWorkDetail('note', summary);
-    } else detail = renderEmptyDetail('note');
-    return `<div class="wk-page wk-notes ${W.mobileDetail ? 'wk-detail-open' : ''}">
+    } else detail = renderEmptyDetail('note', notes.length > 0);
+    const emptyList = notes.length === 0 && !W.editing && !W.selectedNoteId;
+    return `<div class="wk-page wk-notes ${emptyList ? 'is-empty' : ''} ${W.mobileDetail ? 'wk-detail-open' : ''}">
       <aside class="wk-note-list-pane">
         <header class="wk-page-head"><div class="wk-page-title"><h1>笔记与资料</h1>${wHelp('正文加密保存并同步；挂载的本机文件只同步名称。')}</div><button type="button" class="wk-btn wk-primary" data-work-action="new-note" title="新建笔记（Ctrl+N）" ${W.busy ? 'disabled' : ''}>${wIcon('plus')}<span>新建笔记</span></button></header>
         <div class="wk-note-tools"><label class="wk-search">${wIcon('search')}<input id="wk-note-search" type="search" autocomplete="off" spellcheck="false" maxlength="120" placeholder="搜索标题或正文" value="${wEsc(W.noteQuery)}" aria-label="搜索笔记" aria-keyshortcuts="Control+K" /></label><select id="wk-note-category" class="wk-select wk-cat-select" aria-label="按分类筛选">${['全部', ...CATS].map(c => `<option value="${wEsc(c)}" ${W.noteCategory === c ? 'selected' : ''}>${c === '全部' ? '全部分类' : wEsc(c)}</option>`).join('')}</select></div>
@@ -443,7 +445,6 @@ if (workRoot) {
     return `<article class="wk-detail wk-note-view">
       <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="note-back" aria-label="返回笔记列表">${wIcon('back')}</button><div><span class="wk-cat ${catClass(n.category)}">${wEsc(n.category)}</span><span class="wk-updated">更新于 ${wEsc(fmtTime(n.updatedAt))}</span></div><div class="wk-detail-actions"><button type="button" class="wk-btn wk-sm wk-pin-toggle ${isPinned('note', n.id) ? 'is-pinned' : ''}" data-work-action="pin-note" data-id="${wEsc(n.id)}" title="${isPinned('note', n.id) ? '取消桌面挂件' : '挂到桌面'}" aria-pressed="${isPinned('note', n.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('pin')}<span>${isPinned('note', n.id) ? '已挂桌面' : '挂到桌面'}</span></button><button type="button" class="wk-btn wk-sm" data-work-action="edit-note" data-id="${wEsc(n.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('edit')}编辑</button><button type="button" class="wk-btn wk-sm wk-danger-ghost" data-work-action="delete-note" data-id="${wEsc(n.id)}" ${W.busy ? 'disabled' : ''}>${wIcon('trash')}删除</button></div></header>
       <h2 class="wk-note-title" title="双击内容直接编辑">${wEsc(n.title)}</h2>
-      <p class="wk-edit-hint">${wIcon('edit')}双击内容直接编辑</p>
       ${n.sourceUrl ? `<button type="button" class="wk-source-link" data-work-action="open-url" data-url="${wEsc(n.sourceUrl)}" title="${wEsc(n.sourceUrl)}">${wIcon('globe')}<span>${wEsc(n.sourceUrl)}</span>${wIcon('arrow')}</button>` : ''}
       <div class="wk-note-body" title="双击内容直接编辑">${n.body ? richTextHtml(n.body) : '<p class="muted">暂无正文</p>'}</div>
       ${renderMaterials('note', n.id, n.materials || [])}
@@ -453,7 +454,7 @@ if (workRoot) {
   function renderNoteEditor() {
     const e = W.editing; const d = e.draft; const existing = e.id ? fullNote(e.id) : null;
     return `<form class="wk-detail wk-editor wk-note-editor" id="wk-note-form" novalidate>
-      <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="cancel-edit" aria-label="取消并返回">${wIcon('back')}</button><div class="wk-detail-context"><span class="wk-context">${e.id ? '编辑笔记' : '新建笔记'}</span></div><div class="wk-detail-actions"><button type="button" class="wk-btn wk-sm" data-work-action="cancel-edit">取消</button><button type="button" class="wk-btn wk-primary wk-sm" data-work-action="save-note" ${W.busy ? 'disabled' : ''}>${wIcon('check')}${W.busy ? '保存中…' : '保存笔记'}</button></div></header>
+      <header class="wk-detail-top"><button type="button" class="wk-icon-btn wk-mobile-back" data-work-action="cancel-edit" aria-label="取消并返回">${wIcon('back')}</button><div class="wk-detail-context"><span class="wk-context">${e.id ? '编辑笔记' : '新建笔记'}</span></div></header>
       <div class="wk-field"><label for="wk-note-title">笔记标题 <em>必填</em></label><input id="wk-note-title" type="text" maxlength="200" autocomplete="off" placeholder="输入笔记标题" value="${wEsc(d.title)}" /></div>
       <div class="wk-two"><div class="wk-field"><label for="wk-note-category-input">分类</label><select id="wk-note-category-input" class="wk-select">${CATS.map(c => `<option value="${c}" ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div><div class="wk-field"><label for="wk-note-url">参考网址 <span>选填</span></label><input id="wk-note-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://…" value="${wEsc(d.sourceUrl)}" /></div></div>
       <div class="wk-field wk-body-field"><label for="wk-note-body">正文 <span>可直接粘贴图片</span></label><textarea id="wk-note-body" class="wk-rich-input" rows="13" maxlength="${WORK_BODY_MAX}" placeholder="输入正文，或直接粘贴图片…">${wEsc(d.body)}</textarea><div class="wk-rich-preview" data-rich-preview="note" aria-label="正文预览" ${hasRichImages(d.body) ? '' : 'hidden'}>${richTextHtml(d.body)}</div></div>
@@ -480,7 +481,7 @@ if (workRoot) {
     }).join('');
     const add = localFiles ? `<div class="wk-material-add"><button type="button" class="wk-btn wk-sm" data-work-action="attach-material" data-kind="${kind}" data-id="${wEsc(ownerId)}" data-mode="link" ${W.busy ? 'disabled' : ''} title="只记录原文件位置">${wIcon('clip')}映射文件</button><button type="button" class="wk-btn wk-sm" data-work-action="attach-material" data-kind="${kind}" data-id="${wEsc(ownerId)}" data-mode="copy" ${W.busy ? 'disabled' : ''} title="复制到资料目录，原文件保留">${wIcon('copy')}复制进来</button><button type="button" class="wk-btn wk-sm" data-work-action="attach-material" data-kind="${kind}" data-id="${wEsc(ownerId)}" data-mode="move" ${W.busy ? 'disabled' : ''} title="移动到资料目录，原位置不再保留">${wIcon('arrow')}移动进来</button></div>` : '';
     const tip = wHelp('资料只同步名称；映射保留原文件，复制或移入会保存到资料目录（不额外加密）；解除引用不会删除文件。');
-    return `<section class="wk-materials" aria-label="资料挂载"><header><h3>${wIcon('clip')}资料挂载 ${tip}</h3><span class="wk-count">${(materials || []).length} 份</span></header>${add}${items ? `<div class="wk-material-list">${items}</div>` : `<p class="wk-materials-empty">${localFiles ? '暂无资料' : '暂无资料 · 仅同步名称'}</p>`}</section>`;
+    return `<section class="wk-materials" aria-label="资料挂载"><header><h3>${wIcon('clip')}资料挂载 ${tip}</h3><span class="wk-count">${(materials || []).length} 份</span></header>${items ? `<div class="wk-material-list">${items}</div>` : `<p class="wk-materials-empty">${localFiles ? '暂无资料' : '暂无资料 · 仅同步名称'}</p>`}${add}</section>`;
   }
 
   // ---------- Actions ----------
@@ -717,13 +718,13 @@ if (workRoot) {
       if (pinned) {
         await workInvoke('widget_close', { kind, id });
         W.pins.delete(key);
-        W.notice = kind === 'task' ? '已从任务卡移除' : '已取消桌面挂件';
+        W.notice = kind === 'task' ? '已从桌面任务卡移出 · 任务仍保留' : '已从桌面收回便签 · 笔记仍保留';
       } else {
         const result = await workInvoke('widget_open', { kind, id });
         W.pins.add(key);
         W.notice = result?.existing
-          ? (kind === 'task' ? '已在桌面任务卡显示' : '挂件已在桌面显示')
-          : (kind === 'task' ? '已加入桌面任务卡 · 拖到边缘可吸附' : '已挂到桌面 · 标题栏可拖动，图标可切换层级');
+          ? (kind === 'task' ? '已在桌面任务卡中' : '便签已在桌面显示')
+          : (kind === 'task' ? '已加入桌面任务卡 · 可直接勾选、筛选和添加任务' : '已挂到桌面 · 便签可拖动、收起，资料可直接点开');
       }
     } catch (e) { W.error = wErr(e); }
     finally { W.busy = false; render(); }

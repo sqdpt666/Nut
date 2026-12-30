@@ -82,12 +82,18 @@ const WIDGET_LAYERS = {
   top: { label: '置顶最上层', glyph: 'pin', desc: '悬浮层 · 始终在最前' },
 };
 const normalizeWidgetLayer = layer => (layer === 'top' ? 'top' : 'desktop');
+const EXIT_MODES = {
+  direct: { label: '直接退出', glyph: 'power', desc: '关闭窗口后结束应用' },
+  tray: { label: '最小化托盘', glyph: 'tray', desc: '隐藏主窗口，在托盘继续运行' },
+};
+const normalizeExitMode = mode => (mode === 'tray' ? 'tray' : 'direct');
 const normalizeHints = hints => ({ masterHint: hints?.masterHint || '' });
 
 let state;
 let runId = 0;
 let dialog = null;
 let generator = null;
+let exitPrompt = null;
 let toastCounter = 0;
 let autoUnlockAttempt = null;
 let lockEpoch = 0;
@@ -98,7 +104,7 @@ function freshState() {
   let collapsed = false;
   try { collapsed = localStorage.getItem(SIDEBAR_PREF) === '1'; } catch {}
   return {
-    view:'loading', version:'', path:'', initialized:false, unlocked:false, recoveryPending:false, passwordProtected:false, schema:null, defaultPage:'accounts', lastPage:null, widgetLayer:'desktop', widgets:[], sidebarCollapsed:collapsed,
+    view:'loading', version:'', path:'', initialized:false, unlocked:false, recoveryPending:false, passwordProtected:false, schema:null, defaultPage:'accounts', lastPage:null, widgetLayer:'desktop', exitMode:'direct', askOnExit:true, exitSaving:false, widgets:[], sidebarCollapsed:collapsed,
     entries:[], search:'', selectedId:null, draft:null, savedKey:'', saving:false, editingId:null, passwordVisible:false, detailError:'', mobileDetail:false,
     authError:'', attempt:0, busy:false,
     patterns:[],
@@ -213,6 +219,8 @@ async function getStatus() {
   state.passwordProtected = Boolean(info.passwordProtected);
   state.defaultPage = normalizePage(info.defaultPage);
   state.widgetLayer = normalizeWidgetLayer(info.widgetLayer);
+  state.exitMode = normalizeExitMode(info.exitMode);
+  state.askOnExit = info.askOnExit !== false;
   state.widgets = Array.isArray(info.widgets) ? info.widgets : [];
   state.unlocked = state.initialized && Boolean(info.vault.unlocked);
   state.hints = normalizeHints(info.vault.hints);
@@ -498,9 +506,9 @@ function navButton(text, glyph, action, extra = '', count = null) {
 }
 function sideGuide() {
   if (state.passwordProtected) {
-    return `<div class="side-guide is-protected">${icon('shield')}<h3>主密码保护中</h3><p>一个密码，解锁全部</p><button type="button" class="side-guide-link" data-action="open-access">管理访问保护</button></div>`;
+    return `<div class="side-guide is-protected"><button type="button" class="side-guide-link" data-action="open-access" title="管理访问保护"><span class="side-guide-icon">${icon('shield')}</span><span class="side-guide-copy"><strong>主密码保护中</strong><small>管理访问保护</small></span>${icon('chevron', 'side-guide-go')}</button></div>`;
   }
-  return `<div class="side-guide is-open">${icon('unlock')}<h3>打开无需密码</h3><p>数据仍加密保存在本机</p><button type="button" class="side-guide-link" data-action="open-access">开启主密码保护</button></div>`;
+  return `<div class="side-guide is-open"><button type="button" class="side-guide-link" data-action="open-access" title="开启主密码保护"><span class="side-guide-icon">${icon('unlock')}</span><span class="side-guide-copy"><strong>打开无需密码</strong><small>开启主密码保护</small></span>${icon('chevron', 'side-guide-go')}</button></div>`;
 }
 function shell(inner = '', single = false) {
   return `<div class="shell ${single ? 'shell-single' : ''}">
@@ -534,20 +542,24 @@ function visibleEntries() {
 }
 function listCard(entry) {
   const host = hostOf(entry.url);
-  return `<button type="button" data-action="select-entry" data-id="${esc(entry.id)}" class="card ${entry.id === state.selectedId && !state.editingId ? 'selected' : ''}" aria-pressed="${entry.id === state.selectedId && !state.editingId}" title="${esc(entry.account)}">
-    ${avatar(entry.account)}
-    <span class="card-body"><span class="card-name">${esc(entry.account)}</span><span class="card-host">${esc(host || '未填写网址')}</span><span class="card-date">更新于 ${fmtWhen(entry.updatedAt)}</span></span>
-  </button>`;
+  const selected = entry.id === state.selectedId && !state.editingId;
+  return `<div class="card-wrap">
+    <button type="button" data-action="select-entry" data-id="${esc(entry.id)}" class="card ${selected ? 'selected' : ''}" aria-pressed="${selected}" title="${esc(entry.account)}">
+      ${avatar(entry.account)}
+      <span class="card-body"><span class="card-name">${esc(entry.account)}</span><span class="card-host">${esc(host || '未填写网址')}</span></span>
+    </button>
+    <button type="button" class="card-quick" data-action="quick-copy-password" data-id="${esc(entry.id)}" title="复制密码" aria-label="复制「${esc(entry.account)}」的密码">${icon('copy')}</button>
+  </div>`;
 }
 function listPane(entries) {
   const query = state.search.trim();
   return `<section class="list-pane" aria-label="账户管理">
     <div class="list-top">
-      <div class="list-title"><div class="list-heading"><h1>账户管理</h1><span class="list-count">${state.entries.length ? `${state.entries.length} 个账户` : '从这里开始'}</span></div>${button('新建账户',{action:'new-entry',icon:'plus',kind:'primary sm',extra:'list-new',title:'新建账户（Ctrl+N）'})}</div>
+      <div class="list-title"><div class="list-heading"><h1>账户管理</h1><span class="list-count">${state.entries.length ? (query ? `${entries.length} 项匹配` : `${state.entries.length} 个账户`) : '从这里开始'}</span></div>${button('新建账户',{action:'new-entry',icon:'plus',kind:'primary sm',extra:'list-new',title:'新建账户（Ctrl+N）'})}</div>
       <div class="searchbox">${icon('search')}<input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="搜索账户或网站" aria-label="搜索账户或网站" aria-keyshortcuts="Control+K" maxlength="256" value="${esc(state.search)}" />${state.search ? `<button type="button" class="icon-btn clear-search" data-action="clear-search" aria-label="清空搜索" title="清空搜索">${icon('close')}</button>` : '<kbd class="search-kbd" aria-hidden="true">Ctrl K</kbd>'}</div>
     </div>
     <div class="list-scroll">
-      ${entries.length ? `<div class="list-meta"><span>${query ? '搜索结果' : '已加密保存'}</span><span>${query ? `${entries.length} 项匹配` : '按创建顺序'}</span></div>${entries.map(listCard).join('')}` :
+      ${entries.length ? `${entries.map(listCard).join('')}` :
         `<div class="list-empty"><span class="empty-symbol">${icon(query ? 'search' : 'key')}</span><h3>${query ? '没有找到匹配的账户' : '还没有账户记录'}</h3><p>${query ? '换个关键词试试。' : '添加第一个账户，把登录信息收好。'}</p>${query ? button('清空搜索',{action:'clear-search',icon:'close',kind:'secondary sm'}) : button('新建账户',{action:'new-entry',icon:'plus',kind:'primary sm'})}</div>`}
     </div>
     <div class="list-bottom">${icon('lock')}<span>AES-256 加密存储</span></div>
@@ -681,6 +693,9 @@ function defaultPageOptions() {
 function widgetLayerOptions() {
   return Object.entries(WIDGET_LAYERS).map(([key, meta]) => `<button type="button" class="layer-choice ${state.widgetLayer === key ? 'active' : ''}" data-action="set-widget-layer" data-layer="${key}" aria-pressed="${state.widgetLayer === key}"><span class="layer-choice-icon layer-diagram ${key}" aria-hidden="true"><i class="ld-win"></i><i class="ld-card"></i></span><span class="layer-choice-body"><strong>${esc(meta.label)}</strong><small>${esc(meta.desc)}</small></span><span class="layer-choice-check">${state.widgetLayer === key ? icon('check') : ''}</span></button>`).join('');
 }
+function exitModeOptions() {
+  return Object.entries(EXIT_MODES).map(([key, meta]) => `<button type="button" class="layer-choice exit-choice ${state.exitMode === key ? 'active' : ''}" data-action="set-exit-mode" data-mode="${key}" aria-pressed="${state.exitMode === key}" ${state.exitSaving ? 'disabled' : ''}><span class="exit-choice-icon ${key}" aria-hidden="true">${icon(meta.glyph)}</span><span class="layer-choice-body"><strong>${esc(meta.label)}</strong><small>${esc(meta.desc)}</small></span><span class="layer-choice-check">${state.exitMode === key ? icon('check') : ''}</span></button>`).join('');
+}
 function passwordDialogFields(type, d) {
   const v = d.vals || [];
   if (type === 'enable-password') return `
@@ -698,6 +713,22 @@ function passwordDialogFields(type, d) {
     <div class="field"><label for="hint-value">主密码提示 <span class="hint">选填 · 留空即清除</span></label><input id="hint-value" type="text" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(v[1] ?? state.hints.masterHint)}" placeholder="不要写密码本身" /></div>
     <div class="info-banner warn">${icon('info')}<span>提示以明文保存 · 请勿填写密码本身</span></div>`;
   return '';
+}
+function pinnedWidgetsSection() {
+  const pinned = Array.isArray(dialog?.pinned) ? dialog.pinned : [];
+  const rows = pinned.map(item => {
+    const task = item.kind === 'task';
+    const title = item.title || (task ? '未命名任务' : '未命名笔记');
+    return `<div class="pinned-row">
+      <span class="pinned-kind">${icon(task ? 'task' : 'notes')}</span>
+      <span class="pinned-copy"><strong title="${esc(title)}">${esc(title)}</strong><small>${task ? '桌面任务卡' : '桌面便签'} · ${item.layer === 'top' ? '置顶最上层' : '贴在桌面'}</small></span>
+      <button type="button" class="btn ghost sm pinned-remove" data-action="unpin-widget" data-kind="${task ? 'task' : 'note'}" data-id="${esc(item.id)}" title="从桌面移出，记录仍保留">${icon('close')}<span>移出</span></button>
+    </div>`;
+  }).join('');
+  return `<section class="settings-section pinned-section" aria-label="桌面挂件">
+    <div class="settings-head"><span class="settings-icon pinned-icon">${icon('pin')}</span><div><div class="settings-title-row"><h3>桌面挂件</h3>${helpTip('已固定在桌面的任务与笔记。任务共用一张任务卡，笔记各是一张便签；在这里可以把它们从桌面移出，记录本身会保留。')}</div></div><span class="settings-badge ${pinned.length ? 'on' : ''}">${pinned.length ? `已固定 ${pinned.length} 项` : '暂无固定'}</span></div>
+    ${pinned.length ? `<div class="pinned-list">${rows}</div>` : '<p class="pinned-empty">还没有固定内容。在任务或笔记详情中点击「挂到桌面」，即可放到桌面随时查看。</p>'}
+  </section>`;
 }
 function specificDialog() {
   if (!dialog) return '';
@@ -733,6 +764,15 @@ function specificDialog() {
         <section class="settings-section widget-layer-section" aria-label="桌面挂件层级">
           <div class="settings-head"><span class="settings-icon layer-icon">${icon('pin')}</span><div><div class="settings-title-row"><h3>桌面挂件层级</h3>${helpTip('贴在桌面：位于普通窗口下方，不抢焦点。置顶最上层：始终悬浮在最前。修改会立即应用到全部挂件，并仅保存在本机。')}</div></div><span class="settings-badge ${state.widgetLayer === 'top' ? 'top' : 'desk'}">${WIDGET_LAYERS[state.widgetLayer].label}</span></div>
           <div class="layer-choices" role="group" aria-label="选择桌面挂件层级">${widgetLayerOptions()}</div>
+        </section>
+        ${pinnedWidgetsSection()}
+        <section class="settings-section exit-section" aria-label="退出设置">
+          <div class="settings-head"><span class="settings-icon exit-icon">${icon('power')}</span><div><div class="settings-title-row"><h3>退出设置</h3>${helpTip('关闭主窗口时的处理方式。开启「退出时询问」后，每次关闭都会先弹出确认框；在确认框中勾选「不再询问」并选择操作，会自动更新这里的退出模式和询问开关。')}</div></div><span class="settings-badge ${state.askOnExit ? 'on' : ''}">${state.askOnExit ? '每次询问' : EXIT_MODES[state.exitMode].label}</span></div>
+          <div class="exit-mode-head"><span>退出模式</span><small>${state.askOnExit ? '每次询问开启时，以确认框中的选择为准' : '关闭主窗口时立即生效'}</small></div>
+          <div class="layer-choices" role="group" aria-label="选择退出模式">${exitModeOptions()}</div>
+          <div class="exit-ask-row">
+            <label class="check"><input type="checkbox" id="setting-ask-on-exit" ${state.askOnExit ? 'checked' : ''} ${state.exitSaving ? 'disabled' : ''}/><span><strong>退出时询问</strong><small>${state.askOnExit ? '默认每次询问 · 关闭窗口时弹出确认框' : '已关闭询问 · 关闭窗口时不再弹出确认框'}</small></span></label>
+          </div>
         </section>
         <section class="settings-section" aria-label="访问保护">
           <div class="settings-head"><span class="settings-icon ${prot ? 'is-on' : ''}">${icon(prot ? 'lock' : 'unlock')}</span><div><div class="settings-title-row"><h3>访问保护</h3>${helpTip(prot ? '启动、重启、锁定后只需输入一个主密码；失焦会自动锁定。' : '数据以 AES-256-GCM 加密保存在本机，并由本机凭证自动解锁。共用电脑建议开启主密码保护。')}</div></div><span class="settings-badge ${prot ? 'on' : ''}">${prot ? '已开启 · 一个主密码' : '默认 · 无需密码'}</span></div>
@@ -936,12 +976,82 @@ function renderOverlay() {
   } else if (target.querySelector('.generator-panel')) {
     const first = $('.generator-panel .gen-tab.active, .generator-panel input, .generator-panel select', target);
     first?.focus();
-  } else if (target.querySelector('.dialog input:not([disabled])')) {
+  } else if (dialog?.type !== 'settings' && target.querySelector('.dialog input:not([disabled])')) {
     $('.dialog input:not([disabled])', target)?.focus();
   } else if (target.querySelector('.dialog')) {
     const dlg = target.querySelector('.dialog');
     dlg.setAttribute('tabindex', '-1');
     dlg.focus({ preventScroll: true });
+  }
+}
+
+// ---------- exit confirmation ----------
+function exitPromptMarkup() {
+  const busy = Boolean(exitPrompt.busy);
+  const disabled = busy ? 'disabled' : '';
+  return `<div class="exit-backdrop"><div class="dialog compact exit-dialog" role="alertdialog" aria-modal="true" aria-labelledby="exit-dialog-title" aria-describedby="exit-dialog-desc" tabindex="-1">
+    <div class="dialog-head"><span class="dialog-head-icon exit-head-icon">${icon('power')}</span><span class="dialog-heading"><h2 id="exit-dialog-title">确认退出嘛？</h2></span></div>
+    <div class="dialog-scroll">
+      <p class="dialog-body-text" id="exit-dialog-desc">请选择退出方式。最小化托盘后，应用会继续在后台运行，可从系统托盘重新打开。</p>
+      ${exitPrompt.error ? `<div class="exit-error">${banner(exitPrompt.error)}</div>` : ''}
+      <label class="check exit-remember"><input type="checkbox" id="exit-remember" ${exitPrompt.remember ? 'checked' : ''} ${disabled}/><span>不再询问<small>记住本次选择，可在设置中修改</small></span></label>
+    </div>
+    <div class="dialog-foot exit-foot">
+      <button type="button" class="btn ghost" id="exit-cancel" data-exit-action="cancel" ${disabled}>取消</button>
+      <button type="button" class="btn danger-fill exit-direct" id="exit-direct" data-exit-action="exit" ${disabled}>${icon('power')}<span>${busy && exitPrompt.pending === 'exit' ? '正在退出…' : '直接退出'}</span></button>
+      <button type="button" class="btn primary" id="exit-tray" data-exit-action="tray" ${disabled}>${icon('tray')}<span>${busy && exitPrompt.pending === 'tray' ? '正在最小化…' : '最小化托盘'}</span></button>
+    </div>
+  </div></div>`;
+}
+function renderExitPrompt() {
+  const root = $('#exit-root');
+  if (!root) return;
+  const previousId = exitPrompt && root.contains(document.activeElement) ? document.activeElement.id : '';
+  root.innerHTML = exitPrompt ? exitPromptMarkup() : '';
+  root.classList.toggle('open', Boolean(exitPrompt));
+  if (!exitPrompt) return;
+  if (previousId) {
+    const restored = document.getElementById(previousId);
+    if (restored && !restored.disabled) { restored.focus({ preventScroll: true }); return; }
+  }
+  if (!exitPrompt.busy) $('#exit-cancel')?.focus({ preventScroll: true });
+  else $('#exit-root .dialog')?.focus?.({ preventScroll: true });
+}
+function openExitPrompt() {
+  if (exitPrompt) return;
+  hideHelp();
+  const active = document.activeElement;
+  exitPrompt = { remember:false, busy:false, pending:'', error:'', restoreFocus: active instanceof HTMLElement && active !== document.body ? active : null };
+  renderExitPrompt();
+}
+function dismissExitPrompt() {
+  const restore = exitPrompt?.restoreFocus;
+  exitPrompt = null;
+  renderExitPrompt();
+  if (restore?.isConnected) { try { restore.focus({ preventScroll: true }); } catch {} }
+}
+async function handleExitAction(action) {
+  if (!exitPrompt || exitPrompt.busy) return;
+  if (action === 'cancel') { dismissExitPrompt(); return; }
+  if (action !== 'exit' && action !== 'tray') return;
+  const remember = Boolean($('#exit-remember')?.checked ?? exitPrompt.remember);
+  exitPrompt.remember = remember;
+  exitPrompt.busy = true; exitPrompt.pending = action; exitPrompt.error = '';
+  renderExitPrompt();
+  try {
+    if (action === 'exit') {
+      // 直接退出时进程会立即结束，不通过带超时的 cli 包装。
+      await invoke('resolve_exit', { action, remember });
+    } else {
+      await cli('resolve_exit', { action, remember });
+      if (remember) { state.exitMode = 'tray'; state.askOnExit = false; }
+      exitPrompt = null;
+      renderExitPrompt();
+    }
+  } catch (e) {
+    if (!exitPrompt) return;
+    exitPrompt.busy = false; exitPrompt.pending = ''; exitPrompt.error = messageOf(e);
+    renderExitPrompt();
   }
 }
 function openGenerator(tab = 'random', target = null) {
@@ -1130,11 +1240,28 @@ async function openSettingsDialog() {
     state.passwordProtected = Boolean(loaded.passwordProtected);
     state.defaultPage = normalizePage(loaded.defaultPage);
     state.widgetLayer = normalizeWidgetLayer(loaded.widgetLayer);
+    state.exitMode = normalizeExitMode(loaded.exitMode);
+    state.askOnExit = loaded.askOnExit !== false;
+    state.exitSaving = false;
     state.widgets = Array.isArray(loaded.widgets) ? loaded.widgets : state.widgets;
     state.hints = normalizeHints(loaded.vault.hints);
     clearGenerator();
     $('#toast-root')?.replaceChildren();
-    dialog = {type:'settings', vals:[]}; renderOverlay();
+    const pinned = [];
+    try {
+      const [list, work] = await Promise.all([cli('widget_list'), cli('work_get')]);
+      const titles = new Map([
+        ...((work?.tasks || []).map(t => [`task:${t.id}`, t.title])),
+        ...((work?.notes || []).map(n => [`note:${n.id}`, n.title])),
+      ]);
+      for (const widget of (Array.isArray(list) ? list : [])) {
+        if (!widget || !['task', 'note'].includes(widget.kind) || !widget.id) continue;
+        if (pinned.some(item => item.kind === widget.kind && item.id === widget.id)) continue;
+        pinned.push({ kind: widget.kind, id: widget.id, title: titles.get(`${widget.kind}:${widget.id}`) || '', layer: widget.layer === 'top' || widget.pinned === true ? 'top' : 'desktop' });
+      }
+    } catch {}
+    if (!state.unlocked) return;
+    dialog = {type:'settings', vals:[], pinned}; renderOverlay();
   } catch (e) { toast(messageOf(e), 'error'); }
 }
 async function setDefaultPage(page) {
@@ -1158,6 +1285,41 @@ async function setWidgetLayer(layer) {
     const count = Number(result.applied) || 0;
     toast(`挂件层级：「${WIDGET_LAYERS[state.widgetLayer].label}」${count ? ` · ${count} 个已生效` : ' · 已设为新挂件默认'}`);
   } catch (e) { toast(messageOf(e), 'error'); }
+}
+async function setExitMode(mode) {
+  if (!EXIT_MODES[mode] || dialog?.type !== 'settings' || state.exitSaving) return;
+  if (state.exitMode === mode) { toast(`退出模式当前已是「${EXIT_MODES[mode].label}」`); return; }
+  const previous = { exitMode: state.exitMode, askOnExit: state.askOnExit };
+  state.exitMode = mode; state.exitSaving = true; renderOverlay();
+  try {
+    const result = await cli('set_exit_preferences', { exitMode: state.exitMode, askOnExit: state.askOnExit });
+    state.exitMode = normalizeExitMode(result.exitMode);
+    state.askOnExit = result.askOnExit !== false;
+    state.exitSaving = false;
+    if (dialog?.type === 'settings') renderOverlay();
+    toast(state.askOnExit ? `退出模式已设为「${EXIT_MODES[state.exitMode].label}」，关闭窗口时仍会先询问` : `退出模式已设为「${EXIT_MODES[state.exitMode].label}」`);
+  } catch (e) {
+    state.exitMode = previous.exitMode; state.askOnExit = previous.askOnExit; state.exitSaving = false;
+    if (dialog?.type === 'settings') renderOverlay();
+    toast(messageOf(e), 'error');
+  }
+}
+async function setExitAsk(ask) {
+  if (dialog?.type !== 'settings' || state.exitSaving) return;
+  const previous = { exitMode: state.exitMode, askOnExit: state.askOnExit };
+  state.askOnExit = Boolean(ask); state.exitSaving = true; renderOverlay();
+  try {
+    const result = await cli('set_exit_preferences', { exitMode: state.exitMode, askOnExit: state.askOnExit });
+    state.exitMode = normalizeExitMode(result.exitMode);
+    state.askOnExit = result.askOnExit !== false;
+    state.exitSaving = false;
+    if (dialog?.type === 'settings') renderOverlay();
+    toast(state.askOnExit ? '已开启退出询问 · 每次关闭窗口都会弹出确认框' : `已关闭退出询问 · 关闭窗口将使用「${EXIT_MODES[state.exitMode].label}」`);
+  } catch (e) {
+    state.exitMode = previous.exitMode; state.askOnExit = previous.askOnExit; state.exitSaving = false;
+    if (dialog?.type === 'settings') renderOverlay();
+    toast(messageOf(e), 'error');
+  }
 }
 async function submitPasswordDialog() {
   const d = dialog;
@@ -1284,6 +1446,11 @@ async function handleAction(action, el, event) {
       state.passwordVisible = !state.passwordVisible; renderDetail();
       break;
     case 'copy-entry-password': if (entry && state.unlocked) await copyText(entry.password, '账户密码已复制'); break;
+    case 'quick-copy-password': {
+      const target = state.entries.find(e => e.id === el.dataset.id);
+      if (target && state.unlocked) await copyText(target.password, `已复制「${target.account}」的密码`);
+      break;
+    }
     case 'copy-account': if (entry) await copyText(entry.account, '账户已复制'); break;
     case 'copy-url': if (entry?.url) await copyText(entry.url, '网址已复制'); break;
     case 'open-site': {
@@ -1325,8 +1492,22 @@ async function handleAction(action, el, event) {
       break;
     case 'open-generator': openGenerator(); break;
     case 'open-access': await openSettingsDialog(); break;
+    case 'unpin-widget': {
+      if (!state.unlocked || dialog?.type !== 'settings' || !el.dataset.id) break;
+      const targetKind = el.dataset.kind === 'note' ? 'note' : 'task';
+      const targetId = el.dataset.id;
+      try {
+        await cli('widget_close', { kind: targetKind, id: targetId });
+        dialog.pinned = (dialog.pinned || []).filter(item => !(item.kind === targetKind && item.id === targetId));
+        renderOverlay();
+        void window.__keynestWork?.refreshPins?.();
+        toast(targetKind === 'task' ? '已从桌面任务卡移出这项任务' : '已从桌面收回这张便签');
+      } catch (e) { toast(messageOf(e), 'error'); }
+      break;
+    }
     case 'set-default-page': await setDefaultPage(el.dataset.page); break;
     case 'set-widget-layer': await setWidgetLayer(el.dataset.layer); break;
+    case 'set-exit-mode': await setExitMode(el.dataset.mode); break;
     case 'enable-password': openVaultDialog('enable-password', {vals:['','',''], error:'', busy:false}); break;
     case 'disable-password': openVaultDialog('disable-password', {vals:[''], error:'', busy:false}); break;
     case 'change-master': openVaultDialog('change-master', {vals:['','',''], error:'', busy:false}); break;
@@ -1454,6 +1635,7 @@ async function openRecordInApp(target) {
 
 // ---------- DOM event wiring ----------
 function activeTrapRoot() {
+  if (exitPrompt) return $('#exit-root .dialog');
   const syncEl = $('#sync-panel');
   if (syncEl && syncEl.getAttribute('aria-hidden') === 'false') return syncEl;
   if (dialog && state.unlocked) return $('.modal-backdrop .dialog');
@@ -1483,6 +1665,20 @@ document.addEventListener('click', e => {
   if (el.id === 'overlay-root' && generator && !dialog) tryCloseGenerator();
 });
 document.addEventListener('click', e => {
+  const target = e.target;
+  if (!(target instanceof Element)) return;
+  if (target.classList.contains('exit-backdrop')) {
+    if (exitPrompt && !exitPrompt.busy) dismissExitPrompt();
+    return;
+  }
+  const btn = target.closest('#exit-root [data-exit-action]');
+  if (btn && !btn.disabled) void handleExitAction(btn.dataset.exitAction);
+});
+document.addEventListener('change', e => {
+  if (e.target?.id === 'exit-remember' && exitPrompt) exitPrompt.remember = e.target.checked;
+  else if (e.target?.id === 'setting-ask-on-exit') void setExitAsk(e.target.checked);
+});
+document.addEventListener('click', e => {
   const target = e.target.closest('[data-action]');
   if (!target || target.disabled) return;
   const action = target.dataset.action;
@@ -1495,6 +1691,10 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Tab') { trapTabKey(e); return; }
+  if (exitPrompt) {
+    if (e.key === 'Escape' && !exitPrompt.busy) { e.preventDefault(); hideHelp(); dismissExitPrompt(); }
+    return;
+  }
   if (e.key === 'Escape') {
     hideHelp();
     if (generator && !dialog) { e.preventDefault(); tryCloseGenerator(); }
@@ -1571,6 +1771,7 @@ document.addEventListener('change', e => {
 
 // ---------- backend events ----------
 if (window.__TAURI__?.event?.listen) {
+  window.__TAURI__.event.listen('exit-requested', () => { openExitPrompt(); }).catch(() => {});
   window.__TAURI__.event.listen('vault-locked', () => {
     window.__keynestWork?.handleLocked?.();
     const auto = !state.passwordProtected;

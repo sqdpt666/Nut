@@ -30,8 +30,8 @@ pub(crate) mod platform {
     const COLLAPSED_HORIZONTAL: (f64, f64) = (236.0, 48.0);
     const COLLAPSED_VERTICAL: (f64, f64) = (56.0, 176.0);
     const SNAP_DISTANCE: f64 = 32.0;
-    const TASK_DEFAULT: (f64, f64) = (352.0, 316.0);
-    const NOTE_DEFAULT: (f64, f64) = (372.0, 340.0);
+    const TASK_DEFAULT: (f64, f64) = (360.0, 348.0);
+    const NOTE_DEFAULT: (f64, f64) = (380.0, 380.0);
 
     static MOVE_SEQUENCE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
 
@@ -1169,6 +1169,122 @@ pub(crate) mod platform {
         }))
     }
 
+    /// Quick-add a task straight from the desktop task card. The task is saved
+    /// to the vault and pinned to the shared task board in one step, so it
+    /// appears in the widget immediately and in the main workspace on refresh.
+    #[tauri::command]
+    pub async fn widget_add_task(
+        app: AppHandle,
+        state: State<'_, AppState>,
+        title: String,
+        quadrant: Option<u8>,
+    ) -> Result<Value, String> {
+        let title = title.trim().to_owned();
+        if title.is_empty() {
+            return Err("先写下要添加的任务".into());
+        }
+        if title.chars().count() > crate::work::TASK_TITLE_MAX {
+            return Err(format!(
+                "任务标题不能超过 {} 个字符",
+                crate::work::TASK_TITLE_MAX
+            ));
+        }
+        let quadrant = quadrant.unwrap_or(2).clamp(1, 4);
+        let before: std::collections::HashSet<String> = state
+            .vault
+            .workspace()
+            .map(|workspace| workspace.tasks.into_iter().map(|task| task.id).collect())
+            .unwrap_or_default();
+        let input = TaskInput {
+            title,
+            details: String::new(),
+            quadrant,
+            source: String::new(),
+            due_date: String::new(),
+            completed: false,
+            note_ids: Vec::new(),
+        };
+        state.vault.create_task(input)?;
+        let workspace = state.vault.workspace()?;
+        let Some(new_task) = workspace
+            .tasks
+            .iter()
+            .find(|task| !before.contains(&task.id))
+            .cloned()
+        else {
+            return Err("任务已保存，但未能定位新任务，请打开主界面查看".into());
+        };
+        let prefs = state.prefs_snapshot();
+        let template = prefs
+            .widgets
+            .iter()
+            .find(|widget| widget.kind == "task")
+            .cloned();
+        let (x, y, width, height) = match &template {
+            Some(existing) => (
+                existing.x.unwrap_or(80.0),
+                existing.y.unwrap_or(80.0),
+                existing.width.unwrap_or(TASK_DEFAULT.0),
+                existing.height.unwrap_or(TASK_DEFAULT.1),
+            ),
+            None => resolve_geometry(&app, "task", None, prefs.widgets.len()),
+        };
+        let layer = template
+            .as_ref()
+            .map(WidgetPref::effective_layer)
+            .unwrap_or_else(|| normalize_widget_layer(&prefs.widget_layer));
+        let mut next = prefs.clone();
+        let board_anchor = next
+            .widgets
+            .iter()
+            .find(|widget| widget.kind == "task")
+            .map(|widget| widget.id.clone())
+            .unwrap_or_else(|| new_task.id.clone());
+        let record = WidgetPref {
+            kind: "task".into(),
+            id: new_task.id.clone(),
+            x: Some(x),
+            y: Some(y),
+            width: Some(width),
+            height: Some(height),
+            pinned: layer == WIDGET_LAYER_TOP,
+            layer: layer.to_owned(),
+            collapsed: false,
+            dock: String::new(),
+            collapsed_x: None,
+            collapsed_y: None,
+        };
+        let insert_at = next
+            .widgets
+            .iter()
+            .position(|widget| widget.kind == "task")
+            .unwrap_or(next.widgets.len());
+        next.widgets.insert(insert_at, record.clone());
+        commit_prefs(&app, &next)?;
+        if existing_task_window(&app).is_none() {
+            let label = label_for("task", &board_anchor);
+            let prepared = prepare_pref_for_spawn(&app, &record, next.widgets.len() - 1);
+            state.suppress_autolock_for(1500);
+            if let Err(error) = spawn_widget(&app, prepared, label) {
+                // The task itself is already saved; only undo the pin if its
+                // window could not be created.
+                let mut rollback = state.prefs_snapshot();
+                rollback
+                    .widgets
+                    .retain(|widget| !(widget.kind == "task" && widget.id == new_task.id));
+                let _ = commit_prefs(&app, &rollback);
+                return Err(error);
+            }
+        }
+        let _ = app.emit(
+            "vault-record-changed",
+            json!({ "kind": "task", "id": new_task.id }),
+        );
+        let _ = app.emit("widget-list-changed", ());
+        let _ = app.emit("widget-refresh", ());
+        Ok(json!({ "ok": true, "id": new_task.id }))
+    }
+
     #[tauri::command]
     pub async fn widget_toggle_task(
         app: AppHandle,
@@ -1539,6 +1655,15 @@ pub(crate) mod platform {
         _id: String,
     ) -> Result<Value, String> {
         Ok(json!({ "state": "missing" }))
+    }
+    #[tauri::command]
+    pub async fn widget_add_task(
+        _app: AppHandle,
+        _state: State<'_, AppState>,
+        _title: String,
+        _quadrant: Option<u8>,
+    ) -> Result<Value, String> {
+        Err("桌面挂件目前仅支持 Windows 桌面版".into())
     }
     #[tauri::command]
     pub async fn widget_toggle_task(

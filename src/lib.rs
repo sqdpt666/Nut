@@ -1,4 +1,5 @@
 pub mod generator;
+mod exit;
 pub mod sync;
 mod update;
 pub mod vault;
@@ -62,6 +63,18 @@ pub const WIDGET_DOCK_LEFT: &str = "left";
 pub const WIDGET_DOCK_RIGHT: &str = "right";
 pub const WIDGET_DOCK_TOP: &str = "top";
 pub const WIDGET_DOCK_BOTTOM: &str = "bottom";
+pub const EXIT_MODE_DIRECT: &str = "direct";
+pub const EXIT_MODE_TRAY: &str = "tray";
+
+/// Normalize how closing the main window behaves when no prompt is shown:
+/// `direct` quits the app, `tray` hides it into the system tray.
+pub fn normalize_exit_mode(value: &str) -> &'static str {
+    if value.trim().eq_ignore_ascii_case(EXIT_MODE_TRAY) {
+        EXIT_MODE_TRAY
+    } else {
+        EXIT_MODE_DIRECT
+    }
+}
 
 /// Widget z-order mode. `desktop` keeps the card in the desktop layer: it is
 /// a non-activating tool window sunk to the bottom of the normal window stack,
@@ -154,6 +167,11 @@ pub struct LocalPreferences {
     /// Default layer for newly pinned widgets and the layer applied to every
     /// existing widget when changed from settings: `desktop` or `top`.
     pub widget_layer: String,
+    /// What closing the main window does when the exit prompt is disabled:
+    /// `direct` quits the app, `tray` hides it into the system tray.
+    pub exit_mode: String,
+    /// Whether closing the main window asks first. Defaults to true.
+    pub ask_on_exit: bool,
     /// Locally pinned desktop widgets for tasks and notes.
     pub widgets: Vec<WidgetPref>,
 }
@@ -166,6 +184,8 @@ impl Default for LocalPreferences {
             passwordless_token: None,
             default_page: DEFAULT_PAGE_ACCOUNTS.to_owned(),
             widget_layer: WIDGET_LAYER_DESKTOP.to_owned(),
+            exit_mode: EXIT_MODE_DIRECT.to_owned(),
+            ask_on_exit: true,
             widgets: Vec::new(),
         }
     }
@@ -296,6 +316,8 @@ impl AppState {
             "verificationMode": if protected { "entry" } else { "none" },
             "defaultPage": normalize_page(&prefs.default_page),
             "widgetLayer": normalize_widget_layer(&prefs.widget_layer),
+            "exitMode": normalize_exit_mode(&prefs.exit_mode),
+            "askOnExit": prefs.ask_on_exit,
             "widgets": prefs.widgets,
             "vault": vault_view,
         }))
@@ -1103,6 +1125,7 @@ pub fn run() -> Result<(), String> {
             let state = initialize(path, fixed_path, preferences_path)?;
             app.manage(state);
             app.manage(update::UpdateManager::default());
+            exit::setup_tray(app.handle())?;
             // Forward manager events to JS (pending requests can arrive while
             // the sync panel is closed). The manager never emits secrets.
             let sync_app = app.handle().clone();
@@ -1121,8 +1144,26 @@ pub fn run() -> Result<(), String> {
                 let e2e_keep_unlocked = cfg!(debug_assertions)
                     && std::env::var_os("KEYNEST_E2E_KEEP_UNLOCKED").is_some();
                 window.on_window_event(move |event| match event {
-                    WindowEvent::CloseRequested { .. } => {
-                        SHUTTING_DOWN.store(true, Ordering::SeqCst);
+                    WindowEvent::CloseRequested { api, .. } => {
+                        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let prefs = event_app
+                            .try_state::<AppState>()
+                            .map(|state| state.prefs_snapshot())
+                            .unwrap_or_default();
+                        if prefs.ask_on_exit {
+                            // Keep the window alive and let the frontend show
+                            // the "确认退出嘛？" dialog.
+                            api.prevent_close();
+                            exit::show_main_window(&event_app);
+                            let _ = event_app.emit("exit-requested", ());
+                        } else if normalize_exit_mode(&prefs.exit_mode) == EXIT_MODE_TRAY {
+                            api.prevent_close();
+                            exit::hide_main_to_tray(&event_app);
+                        } else {
+                            SHUTTING_DOWN.store(true, Ordering::SeqCst);
+                        }
                     }
                     WindowEvent::Focused(false) => {
                         if let Ok(hwnd) = event_window.hwnd() {
@@ -1178,6 +1219,8 @@ pub fn run() -> Result<(), String> {
             change_master,
             set_password_hints,
             set_default_page,
+            exit::set_exit_preferences,
+            exit::resolve_exit,
             create_entry,
             update_entry,
             delete_entry,
@@ -1215,6 +1258,7 @@ pub fn run() -> Result<(), String> {
             widget::platform::widget_list,
             widget::platform::widget_open,
             widget::platform::widget_get,
+            widget::platform::widget_add_task,
             widget::platform::widget_toggle_task,
             widget::platform::widget_set_layer,
             widget::platform::set_default_widget_layer,
@@ -1425,5 +1469,31 @@ mod preference_tests {
         assert!(!migrate_legacy_profile(&base.join("missing"), &empty_target).unwrap());
         assert!(!empty_target.exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn exit_preferences_default_to_direct_exit_with_prompt() {
+        let prefs = LocalPreferences::default();
+        assert_eq!(prefs.exit_mode, "direct");
+        assert!(prefs.ask_on_exit);
+        assert_eq!(normalize_exit_mode("tray"), "tray");
+        assert_eq!(normalize_exit_mode(" TRAY "), "tray");
+        assert_eq!(normalize_exit_mode("direct"), "direct");
+        assert_eq!(normalize_exit_mode("bogus"), "direct");
+        assert_eq!(normalize_exit_mode(""), "direct");
+
+        // 旧版本设置文件没有新字段时仍按默认值：直接退出、每次询问。
+        let legacy: LocalPreferences =
+            serde_json::from_str(r#"{"defaultPage":"tasks"}"#).unwrap();
+        assert_eq!(legacy.exit_mode, "direct");
+        assert!(legacy.ask_on_exit);
+
+        let saved: LocalPreferences =
+            serde_json::from_str(r#"{"exitMode":"tray","askOnExit":false}"#).unwrap();
+        assert_eq!(saved.exit_mode, "tray");
+        assert!(!saved.ask_on_exit);
+        let encoded = serde_json::to_string(&saved).unwrap();
+        assert!(encoded.contains("\"exitMode\":\"tray\""));
+        assert!(encoded.contains("\"askOnExit\":false"));
     }
 }

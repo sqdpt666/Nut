@@ -89,11 +89,11 @@ npx tauri build --bundles nsis
 
 # 上传与清单统一使用 ASCII 文件名副本：GitHub Release 会剥离附件名中的非 ASCII 字符
 $bundle = "target/release/bundle/nsis"
-Copy-Item "$bundle\牢坚果_1.2.0_x64-setup.exe" "$bundle\keynest_1.2.0_x64-setup.exe"
-Copy-Item "$bundle\牢坚果_1.2.0_x64-setup.exe.sig" "$bundle\keynest_1.2.0_x64-setup.exe.sig"
+Copy-Item "$bundle\牢坚果_1.3.0_x64-setup.exe" "$bundle\keynest_1.3.0_x64-setup.exe"
+Copy-Item "$bundle\牢坚果_1.3.0_x64-setup.exe.sig" "$bundle\keynest_1.3.0_x64-setup.exe.sig"
 
 # 仅生成并自检清单（不联网）；--tag 必须等于 v + 当前 tauri.conf.json 版本
-node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v1.2.0 --installer "$bundle\keynest_1.2.0_x64-setup.exe" --out .test-results/updater/latest.json
+node tools/make-updater-manifest.mjs --repo sqdpt666/Nut --tag v1.3.0 --installer "$bundle\keynest_1.3.0_x64-setup.exe" --out .test-results/updater/latest.json
 ```
 
 产物位于 `target/release/bundle/nsis/`：
@@ -152,7 +152,7 @@ gitleaks dir tools --redact -v
 {
   "supported": true,
   "phase": "downloading",
-  "currentVersion": "1.2.0",
+  "currentVersion": "1.3.0",
   "version": "1.1.1",
   "notes": "本次更新说明…",
   "publishedAt": 1798343549,
